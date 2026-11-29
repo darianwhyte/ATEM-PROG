@@ -897,6 +897,99 @@ async function executeAtemCommand(ws, msg, ctx = {}) {
                 ws.send(JSON.stringify({ type: "scanInputsComplete", count: scannedCount }));
                 break;
             }
+            case "setAudioChannel": {
+                const isFairlight = msg.system === "fairlight" || (!msg.system && !!atem.state?.fairlight);
+                const chId = Number(msg.channelId);
+                if (!Number.isFinite(chId)) break;
+                if (isFairlight) {
+                    const sourceMap = atem.state?.fairlight?.inputs?.[chId]?.sources || {};
+                    const srcId = String(msg.sourceId || Object.keys(sourceMap)[0] || "-65280");
+                    const props = {};
+                    if (msg.gainDb !== undefined) {
+                        const db = Number(msg.gainDb);
+                        props.faderGain = db <= -99 ? -10000 : Math.round(Math.max(-100, Math.min(10, db)) * 100);
+                    }
+                    if (msg.balance !== undefined) {
+                        props.balance = Math.round(Math.max(-50, Math.min(50, Number(msg.balance) || 0)) * 200);
+                    }
+                    if (msg.mixOption !== undefined) {
+                        props.mixOption = msg.mixOption === "on" ? 2 : (msg.mixOption === "afv" ? 4 : 1);
+                    }
+                    if (Object.keys(props).length && typeof atem.setFairlightAudioMixerSourceProps === "function") {
+                        await atem.setFairlightAudioMixerSourceProps(chId, srcId, props);
+                    }
+                } else {
+                    const props = {};
+                    if (msg.gainDb !== undefined) {
+                        const db = Number(msg.gainDb);
+                        props.gain = db <= -99 ? -Infinity : Math.max(-60, Math.min(6, db));
+                    }
+                    if (msg.balance !== undefined) {
+                        props.balance = Math.max(-50, Math.min(50, Number(msg.balance) || 0));
+                    }
+                    if (msg.mixOption !== undefined) {
+                        props.mixOption = msg.mixOption === "on" ? 1 : (msg.mixOption === "afv" ? 2 : 0);
+                    }
+                    if (Object.keys(props).length && typeof atem.setClassicAudioMixerInputProps === "function") {
+                        await atem.setClassicAudioMixerInputProps(chId, props);
+                    }
+                }
+                break;
+            }
+            case "setAudioMaster": {
+                const isFairlight = msg.system === "fairlight" || (!msg.system && !!atem.state?.fairlight);
+                if (isFairlight) {
+                    const props = {};
+                    if (msg.gainDb !== undefined) {
+                        const db = Number(msg.gainDb);
+                        props.faderGain = db <= -99 ? -10000 : Math.round(Math.max(-100, Math.min(10, db)) * 100);
+                    }
+                    if (msg.followFadeToBlack !== undefined) {
+                        props.followFadeToBlack = !!msg.followFadeToBlack;
+                    }
+                    if (Object.keys(props).length && typeof atem.setFairlightAudioMixerMasterProps === "function") {
+                        await atem.setFairlightAudioMixerMasterProps(props);
+                    }
+                } else {
+                    const props = {};
+                    if (msg.gainDb !== undefined) {
+                        const db = Number(msg.gainDb);
+                        props.gain = db <= -99 ? -Infinity : Math.max(-60, Math.min(6, db));
+                    }
+                    if (msg.followFadeToBlack !== undefined) {
+                        props.followFadeToBlack = !!msg.followFadeToBlack;
+                    }
+                    if (Object.keys(props).length && typeof atem.setClassicAudioMixerMasterProps === "function") {
+                        await atem.setClassicAudioMixerMasterProps(props);
+                    }
+                }
+                break;
+            }
+            case "resetAudioPeaks": {
+                const isFairlight = msg.system === "fairlight" || (!msg.system && !!atem.state?.fairlight);
+                if (isFairlight) {
+                    if (msg.channelId !== undefined && typeof atem.setFairlightAudioMixerSourceResetPeaks === "function") {
+                        await atem.setFairlightAudioMixerSourceResetPeaks(
+                            Number(msg.channelId),
+                            String(msg.sourceId || "-65280"),
+                            { output: true, dynamicsInput: true, dynamicsOutput: true }
+                        );
+                    } else if (typeof atem.setFairlightAudioMixerResetPeaks === "function") {
+                        await atem.setFairlightAudioMixerResetPeaks({ all: true, master: true });
+                    }
+                } else if (typeof atem.setClassicAudioResetPeaks === "function") {
+                    await atem.setClassicAudioResetPeaks(msg.channelId !== undefined ? { input: Number(msg.channelId) } : { all: true });
+                }
+                break;
+            }
+            case "setAudioSendLevels": {
+                if (msg.enabled && typeof atem.startFairlightMixerSendLevels === "function") {
+                    await atem.startFairlightMixerSendLevels();
+                } else if (!msg.enabled && typeof atem.stopFairlightMixerSendLevels === "function") {
+                    await atem.stopFairlightMixerSendLevels();
+                }
+                break;
+            }
         }
     } catch (err) {
         ws.send(JSON.stringify({ type: "error", message: `${cmd} failed: ${err.message}` }));

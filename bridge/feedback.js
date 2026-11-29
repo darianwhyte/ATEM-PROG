@@ -201,6 +201,30 @@ function buildFeedbackVariables(studio, atem) {
         }
     }
 
+    const cs = studio?.cueStack && typeof studio.cueStack === "object" ? studio.cueStack : null;
+    if (cs) {
+        vars.cuestack_count = Number(cs.count) || 0;
+        vars.cuestack_active_index = Number(cs.activeIndex ?? -1);
+        vars.cuestack_active_num = String(cs.activeCue?.number || "");
+        vars.cuestack_active_title = String(cs.activeCue?.title || "");
+        vars.cuestack_next_index = Number(cs.standbyIndex ?? 0);
+        vars.cuestack_next_num = String(cs.standbyCue?.number || "");
+        vars.cuestack_next_title = String(cs.standbyCue?.title || "");
+    }
+
+    const aud = studio?.audio && typeof studio.audio === "object" ? studio.audio : null;
+    if (aud) {
+        vars.audio_system = String(aud.system || "fairlight");
+        vars.audio_master_gain = Number(aud.master?.gainDb) || 0;
+        vars.audio_master_ftb = !!aud.master?.followFadeToBlack;
+        (Array.isArray(aud.channels) ? aud.channels : []).forEach(ch => {
+            if (!ch) return;
+            const ck = safeKey(ch.key || ch.id);
+            vars[`audio_ch${ck}_mix`] = String(ch.mixOption || "off");
+            vars[`audio_ch${ck}_gain`] = Number(ch.gainDb) || 0;
+        });
+    }
+
     return vars;
 }
 
@@ -263,6 +287,26 @@ function buildOscFeedbackMap(studio, atem, { includeTimers = true } = {}) {
                 map[`/atem/gfx/timer/${c.id}/msgVisible`] = [c.timer.messageVisible ? 1 : 0];
             }
         }
+    }
+
+    const cs = studio?.cueStack && typeof studio.cueStack === "object" ? studio.cueStack : null;
+    if (cs) {
+        map["/atem/cuestack/activeIndex"] = [Number(cs.activeIndex ?? -1)];
+        map["/atem/cuestack/activeTitle"] = [String(cs.activeCue?.title || "")];
+        map["/atem/cuestack/standbyIndex"] = [Number(cs.standbyIndex ?? 0)];
+        map["/atem/cuestack/standbyTitle"] = [String(cs.standbyCue?.title || "")];
+    }
+
+    const aud = studio?.audio && typeof studio.audio === "object" ? studio.audio : null;
+    if (aud) {
+        map["/atem/audio/master/gain"] = [Number(aud.master?.gainDb) || 0];
+        map["/atem/audio/master/ftb"] = [aud.master?.followFadeToBlack ? 1 : 0];
+        (Array.isArray(aud.channels) ? aud.channels : []).forEach(ch => {
+            if (!ch) return;
+            const ck = String(ch.key || ch.id);
+            map[`/atem/audio/channel/${ck}/mix`] = [String(ch.mixOption || "off")];
+            map[`/atem/audio/channel/${ck}/gain`] = [Number(ch.gainDb) || 0];
+        });
     }
 
     return map;

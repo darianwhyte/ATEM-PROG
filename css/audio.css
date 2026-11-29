@@ -1,0 +1,181 @@
+/* =========================================================================
+   ATEM-PROG — BASIC AUDIO MIXER PAGE (css/audio.css)
+   ========================================================================= */
+
+.aud-workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+    padding: 12px;
+    overflow: hidden;
+}
+
+.aud-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+
+.aud-deck {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 172px;
+    gap: 10px;
+}
+
+.aud-strips {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 4px;
+    min-height: 0;
+}
+
+.aud-strip {
+    flex: 0 0 132px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 8px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    min-height: 0;
+}
+
+.aud-strip.is-on {
+    border-color: rgba(239, 68, 68, 0.55);
+}
+
+.aud-strip.is-afv {
+    border-color: rgba(245, 158, 11, 0.55);
+}
+
+.aud-strip.is-master {
+    flex: none;
+    background: var(--bg-elevated);
+    border-color: var(--accent);
+}
+
+.aud-strip-head {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    text-align: center;
+}
+
+.aud-strip-name {
+    font-size: 11.5px;
+    font-weight: 700;
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.aud-mix-btns {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3px;
+}
+
+.aud-mix-btn {
+    padding: 4px 0;
+    font-size: 10px;
+    font-weight: 800;
+    border-radius: 4px;
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    color: var(--text-muted);
+    cursor: pointer;
+}
+
+.aud-mix-btn.is-on {
+    background: #dc2626;
+    border-color: #ef4444;
+    color: #ffffff;
+}
+
+.aud-mix-btn.is-afv {
+    background: #d97706;
+    border-color: #f59e0b;
+    color: #0b0f17;
+}
+
+.aud-mix-btn.is-off {
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    border-color: var(--accent);
+}
+
+.aud-fader-area {
+    flex: 1;
+    min-height: 150px;
+    display: grid;
+    grid-template-columns: 28px 1fr;
+    align-items: stretch;
+    gap: 6px;
+}
+
+.aud-meter-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    height: 100%;
+    padding: 3px;
+    background: #070a10;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+}
+
+.aud-meter-col {
+    position: relative;
+    height: 100%;
+    background: rgba(255, 255, 255, 0.06);
+    border-radius: 2px;
+    overflow: hidden;
+}
+
+.aud-meter-fill {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 0%;
+    background: linear-gradient(to top, #22c55e 0%, #eab308 72%, #ef4444 92%);
+    transition: height 60ms linear;
+}
+
+.aud-meter-peak {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0%;
+    height: 2px;
+    background: #f8fafc;
+    opacity: 0;
+}
+
+.aud-fader-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+
+.aud-fader-slider {
+    width: 100%;
+    accent-color: var(--accent);
+}

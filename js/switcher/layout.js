@@ -15,17 +15,17 @@ export const ROW_PITCH = ROW_HEIGHT + GRID_GAP;
 
 export const BASE_ME_BLOCKS = [
     "monitors", "bus", "trans", "usk", "dsk", "destBus",
-    "mediaPlayers", "ssPresets", "ssBoxes", "aux", "macros", "gfx", "sources", "streamRec"
+    "mediaPlayers", "ssPresets", "ssBoxes", "aux", "macros", "gfx", "cueStack", "sources", "streamRec"
 ];
 export const SHARED_BLOCKS = [
     "multiTrans", "dsk", "destBus",
-    "mediaPlayers", "ssPresets", "ssBoxes", "aux", "macros", "gfx", "sources", "streamRec"
+    "mediaPlayers", "ssPresets", "ssBoxes", "aux", "macros", "gfx", "cueStack", "sources", "streamRec"
 ];
 export const ORIENTABLE_TYPES = new Set([
     "monitors", "bus", "trans", "multiTrans", "usk", "dsk", "destBus", "mediaPlayers", "ssBoxes", "streamRec"
 ]);
 export const SCALABLE_TYPES = new Set([
-    "bus", "trans", "multiTrans", "usk", "dsk", "destBus", "mediaPlayers", "ssPresets", "ssBoxes", "aux", "macros", "gfx", "sources", "streamRec"
+    "bus", "trans", "multiTrans", "usk", "dsk", "destBus", "mediaPlayers", "ssPresets", "ssBoxes", "aux", "macros", "gfx", "cueStack", "sources", "streamRec"
 ]);
 export const FILTERABLE_TYPES = new Set([
     "monitors", "trans", "multiTrans", "usk", "dsk", "mediaPlayers", "ssBoxes", "sources", "aux", "streamRec", "macros"
@@ -45,6 +45,7 @@ export const MIN_SPAN_BY_TYPE = {
     aux: 2,
     macros: 2,
     gfx: 3,
+    cueStack: 3,
     sources: 2,
     streamRec: 1
 };
@@ -65,6 +66,7 @@ export const DEFAULT_RECTS_BY_TYPE = {
     aux:          { col: 1, row: 16, span: 12, rowSpan: 4 },
     macros:       { col: 13, row: 16, span: 12, rowSpan: 4 },
     gfx:          { col: 13, row: 16, span: 12, rowSpan: 4 },
+    cueStack:     { col: 1, row: 20, span: 12, rowSpan: 4 },
     sources:      { col: 1, row: 20, span: 24, rowSpan: 4 },
     streamRec:    { col: 17, row: 13, span: 8, rowSpan: 3 }
 };
@@ -100,6 +102,7 @@ export const DEFAULT_ME_LAYOUT = {
         aux: false,
         macros: false,
         gfx: false,
+        cueStack: false,
         sources: false,
         streamRec: false
     },
@@ -125,7 +128,7 @@ export const DEFAULT_ME_LAYOUT = {
 export const LAYOUT_PRESETS = {
     stacked: {
         label: "Stacked",
-        visible: { monitors: true, bus: true, trans: true, usk: false, dsk: true, destBus: false, mediaPlayers: false, ssPresets: false, ssBoxes: false, aux: false, macros: false, gfx: false, sources: false, streamRec: false },
+        visible: { monitors: true, bus: true, trans: true, usk: false, dsk: true, destBus: false, mediaPlayers: false, ssPresets: false, ssBoxes: false, aux: false, macros: false, gfx: false, cueStack: false, sources: false, streamRec: false },
         rects: {
             monitors:     { col: 1, row: 1, span: 24, rowSpan: 6 },
             bus:          { col: 1, row: 7, span: 24, rowSpan: 3 },
@@ -139,6 +142,7 @@ export const LAYOUT_PRESETS = {
             aux:          { col: 1, row: 16, span: 12, rowSpan: 4 },
             macros:       { col: 13, row: 16, span: 12, rowSpan: 4 },
             gfx:          { col: 13, row: 16, span: 12, rowSpan: 4 },
+            cueStack:     { col: 1, row: 20, span: 12, rowSpan: 4 },
             sources:      { col: 1, row: 20, span: 24, rowSpan: 4 },
             streamRec:    { col: 17, row: 13, span: 8, rowSpan: 3 }
         },
@@ -146,7 +150,7 @@ export const LAYOUT_PRESETS = {
     },
     sideBySide: {
         label: "Side-by-Side",
-        visible: { monitors: true, bus: true, trans: true, usk: false, dsk: true, destBus: false, mediaPlayers: false, ssPresets: false, ssBoxes: false, aux: false, macros: true, gfx: false, sources: false, streamRec: false },
+        visible: { monitors: true, bus: true, trans: true, usk: false, dsk: true, destBus: false, mediaPlayers: false, ssPresets: false, ssBoxes: false, aux: false, macros: true, gfx: false, cueStack: false, sources: false, streamRec: false },
         rects: {
             monitors:     { col: 1, row: 1, span: 12, rowSpan: 7 },
             bus:          { col: 13, row: 1, span: 12, rowSpan: 7 },
@@ -155,6 +159,7 @@ export const LAYOUT_PRESETS = {
             dsk:          { col: 11, row: 8, span: 6, rowSpan: 4 },
             macros:       { col: 17, row: 8, span: 8, rowSpan: 4 },
             gfx:          { col: 17, row: 12, span: 8, rowSpan: 4 },
+            cueStack:     { col: 1, row: 15, span: 12, rowSpan: 4 },
             destBus:      { col: 1, row: 12, span: 24, rowSpan: 3 },
             mediaPlayers: { col: 1, row: 15, span: 12, rowSpan: 4 },
             ssPresets:    { col: 1, row: 15, span: 12, rowSpan: 4 },
@@ -167,7 +172,7 @@ export const LAYOUT_PRESETS = {
     },
     verticalDesk: {
         label: "Vertical Monitors",
-        visible: { monitors: true, bus: true, trans: true, usk: false, dsk: true, destBus: false, mediaPlayers: false, ssPresets: false, ssBoxes: false, aux: false, macros: false, gfx: false, sources: false, streamRec: false },
+        visible: { monitors: true, bus: true, trans: true, usk: false, dsk: true, destBus: false, mediaPlayers: false, ssPresets: false, ssBoxes: false, aux: false, macros: false, gfx: false, cueStack: false, sources: false, streamRec: false },
         rects: {
             monitors:     { col: 1, row: 1, span: 8, rowSpan: 9 },
             bus:          { col: 9, row: 1, span: 16, rowSpan: 4 },
@@ -181,6 +186,7 @@ export const LAYOUT_PRESETS = {
             ssBoxes:      { col: 13, row: 17, span: 12, rowSpan: 4 },
             macros:       { col: 1, row: 17, span: 12, rowSpan: 4 },
             gfx:          { col: 13, row: 17, span: 12, rowSpan: 4 },
+            cueStack:     { col: 1, row: 21, span: 12, rowSpan: 4 },
             sources:      { col: 13, row: 17, span: 12, rowSpan: 4 },
             streamRec:    { col: 17, row: 14, span: 8, rowSpan: 3 }
         },
@@ -188,7 +194,7 @@ export const LAYOUT_PRESETS = {
     },
     broadcast: {
         label: "Full Studio Grid",
-        visible: { monitors: true, bus: true, trans: true, usk: true, dsk: true, destBus: true, mediaPlayers: true, ssPresets: true, ssBoxes: false, aux: true, macros: true, gfx: false, sources: false, streamRec: true },
+        visible: { monitors: true, bus: true, trans: true, usk: true, dsk: true, destBus: true, mediaPlayers: true, ssPresets: true, ssBoxes: false, aux: true, macros: true, gfx: false, cueStack: false, sources: false, streamRec: true },
         rects: {
             monitors:     { col: 1, row: 1, span: 16, rowSpan: 6 },
             aux:          { col: 17, row: 1, span: 8, rowSpan: 6 },
@@ -199,6 +205,7 @@ export const LAYOUT_PRESETS = {
             destBus:      { col: 1, row: 13, span: 16, rowSpan: 3 },
             macros:       { col: 17, row: 13, span: 8, rowSpan: 4 },
             gfx:          { col: 13, row: 20, span: 12, rowSpan: 4 },
+            cueStack:     { col: 1, row: 20, span: 12, rowSpan: 4 },
             ssPresets:    { col: 1, row: 16, span: 10, rowSpan: 4 },
             mediaPlayers: { col: 11, row: 16, span: 6, rowSpan: 4 },
             ssBoxes:      { col: 1, row: 20, span: 12, rowSpan: 4 },
@@ -219,7 +226,7 @@ export function parseBlockKey(blockKey) {
     if (meMatch) {
         return { type: meMatch[2], meIndex: parseInt(meMatch[1], 10), isCustomMe: true, isExtra: !!meMatch[3] };
     }
-    const stdMatch = key.match(/^(monitors|bus|trans|multiTrans|usk|dsk|destBus|mediaPlayers|ssPresets|ssBoxes|aux|macros|gfx|sources|streamRec)(?:_(\d+))?$/);
+    const stdMatch = key.match(/^(monitors|bus|trans|multiTrans|usk|dsk|destBus|mediaPlayers|ssPresets|ssBoxes|aux|macros|gfx|cueStack|sources|streamRec)(?:_(\d+))?$/);
     if (stdMatch) {
         return { type: stdMatch[1], meIndex: null, isCustomMe: false, isExtra: !!stdMatch[2] };
     }
@@ -319,6 +326,7 @@ export function buildDefaultCustomLayout() {
         aux: false,
         macros: false,
         gfx: false,
+        cueStack: false,
         sources: false,
         streamRec: false
     };
@@ -340,6 +348,7 @@ export function buildDefaultCustomLayout() {
         aux:            { col: 1, row: 20, span: 12, rowSpan: 4 },
         macros:         { col: 13, row: 16, span: 12, rowSpan: 4 },
         gfx:            { col: 13, row: 16, span: 12, rowSpan: 4 },
+        cueStack:       { col: 1, row: 20, span: 12, rowSpan: 4 },
         sources:        { col: 1, row: 24, span: 24, rowSpan: 4 },
         streamRec:      { col: 17, row: 13, span: 8, rowSpan: 3 }
     } : {
@@ -355,6 +364,7 @@ export function buildDefaultCustomLayout() {
         ssBoxes:        { col: 13, row: 17, span: 12, rowSpan: 4 },
         aux:            { col: 1, row: 17, span: 12, rowSpan: 4 },
         macros:         { col: 13, row: 17, span: 12, rowSpan: 4 },
+        cueStack:       { col: 1, row: 21, span: 12, rowSpan: 4 },
         sources:        { col: 1, row: 21, span: 24, rowSpan: 4 },
         streamRec:      { col: 17, row: 13, span: 8, rowSpan: 3 }
     };

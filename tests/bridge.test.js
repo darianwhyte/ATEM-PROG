@@ -609,6 +609,19 @@ async function runBridgeTests() {
                     onAir: true,
                     timer: { display: "04:30", running: true, messageVisible: false }
                 }]
+            },
+            cueStack: {
+                activeIndex: 0,
+                standbyIndex: 1,
+                count: 2,
+                activeCue: { id: "ros_1", number: "1", title: "Walk-In" },
+                standbyCue: { id: "ros_2", number: "2", title: "Keynote" },
+                cues: []
+            },
+            audio: {
+                system: "fairlight",
+                master: { gainDb: -2.5, followFadeToBlack: true },
+                channels: [{ key: "1", id: 1, label: "CAM 1", gainDb: -6, balance: 0, mixOption: "on" }]
             }
         };
         const atemStatus = { connected: true, ip: "192.168.1.240", product: "ATEM 2 M/E" };
@@ -628,11 +641,16 @@ async function runBridgeTests() {
         assert.strictEqual(vars.gfx_any_onair, true);
         assert.strictEqual(vars.gfx_cue_c1_onair, true);
         assert.strictEqual(vars.gfx_timer_c1_display, "04:30");
+        assert.strictEqual(vars.cuestack_count, 2);
+        assert.strictEqual(vars.cuestack_active_title, "Walk-In");
+        assert.strictEqual(vars.cuestack_next_title, "Keynote");
 
         const oscNoTimers = buildOscFeedbackMap(sampleStudio, atemStatus, { includeTimers: false });
         assert.deepStrictEqual(oscNoTimers["/atem/tally/input1"], [2]);
         assert.deepStrictEqual(oscNoTimers["/atem/tally/input2"], [1]);
         assert.strictEqual(oscNoTimers["/atem/gfx/timer/c1/display"], undefined, "Timer OSC omitted when includeTimers=false");
+        assert.deepStrictEqual(oscNoTimers["/atem/cuestack/activeTitle"], ["Walk-In"]);
+        assert.deepStrictEqual(oscNoTimers["/atem/cuestack/standbyTitle"], ["Keynote"]);
 
         const mutatedVars = { ...vars, me1_pgm: "input2", tally_input1: "off", tally_input2: "pgm" };
         const varDelta = diffMaps(vars, mutatedVars);
@@ -673,7 +691,11 @@ async function runBridgeTests() {
         const resOscDocCheck = createRes();
         assert.strictEqual(await handleCompanionApiRequest({ url: "/api/osc", method: "GET" }, resOscDocCheck, apiCtx), true);
         const oscDoc = JSON.parse(resOscDocCheck.body);
-        assert(oscDoc.oscExamples.includes("/atem/gfx/toggle [cueId]") && oscDoc.oscExamples.includes("/atem/gfx/timer/toggle [cueId]"), "GET /api/osc examples match implemented GFX OSC paths");
+        assert(oscDoc.oscExamples.includes("/atem/gfx/toggle [cueId]") && oscDoc.oscExamples.includes("/atem/gfx/timer/toggle [cueId]") && oscDoc.oscExamples.includes("/atem/cuestack/go") && oscDoc.oscExamples.includes("/atem/audio/master/gain <dB>"), "GET /api/osc examples match implemented GFX, Cue Stack & Audio OSC paths");
+        assert.strictEqual(vars.audio_system, "fairlight");
+        assert.strictEqual(vars.audio_master_gain, -2.5);
+        assert.strictEqual(vars.audio_ch1_mix, "on");
+        assert.deepStrictEqual(oscNoTimers["/atem/audio/channel/1/mix"], ["on"]);
 
         const resVars = createRes();
         assert.strictEqual(await handleCompanionApiRequest({ url: "/api/variables", method: "GET" }, resVars, apiCtx), true);
@@ -786,7 +808,66 @@ async function runBridgeTests() {
         assert.strictEqual(JSON.parse(resAckPending.body).pending, true);
     }
 
-    console.log("  [PASS] Bridge server commands, scaling, SS batch coalescing & 2-way feedback verified\n");
+    // -----------------------------------------------------------------
+    // HARDWARE AUDIO SNAPSHOT & COMMANDS (FAIRLIGHT + CLASSIC)
+    // -----------------------------------------------------------------
+    {
+        const fairlightSnap = buildCompactHardwareSnapshotFor({
+            info: { productIdentifier: "ATEM Mini Extreme" },
+            fairlight: {
+                master: { properties: { faderGain: -300, followFadeToBlack: true } },
+                inputs: {
+                    1: { sources: { "-65280": { properties: { faderGain: -600, balance: 2000, mixOption: 2 } } } },
+                    1301: { sources: { "-65280": { properties: { faderGain: -10000, balance: 0, mixOption: 4 } } } }
+                }
+            }
+        });
+        assert.strictEqual(fairlightSnap.audio.system, "fairlight");
+        assert.strictEqual(fairlightSnap.audio.master.gainDb, -3);
+        assert.strictEqual(fairlightSnap.audio.master.followFadeToBlack, true);
+        assert.strictEqual(fairlightSnap.audio.channels[0].mixOption, "on");
+        assert.strictEqual(fairlightSnap.audio.channels[0].balance, 10);
+        assert.strictEqual(fairlightSnap.audio.channels[1].mixOption, "afv");
+
+        const classicSnap = buildCompactHardwareSnapshotFor({
+            info: { productIdentifier: "ATEM 2 M/E" },
+            audio: {
+                master: { gain: -Infinity, followFadeToBlack: false },
+                channels: { 1: { gain: -4.5, balance: -15, mixOption: 1 } }
+            }
+        });
+        assert.strictEqual(classicSnap.audio.system, "classic");
+        assert.strictEqual(classicSnap.audio.master.gainDb, -100, "Classic -Infinity clamps cleanly for JSON");
+        assert.strictEqual(classicSnap.audio.channels[0].gainDb, -4.5);
+        assert.strictEqual(classicSnap.audio.channels[0].mixOption, "on");
+
+        const calls = [];
+        const audioAtem = {
+            state: { fairlight: { inputs: { 1: { sources: { "-65280": {} } } } } },
+            setFairlightAudioMixerSourceProps: async (...a) => calls.push({ m: "flSource", a }),
+            setFairlightAudioMixerMasterProps: async (...a) => calls.push({ m: "flMaster", a }),
+            setFairlightAudioMixerResetPeaks: async (...a) => calls.push({ m: "flReset", a }),
+            startFairlightMixerSendLevels: async () => calls.push({ m: "startLevels" }),
+            stopFairlightMixerSendLevels: async () => calls.push({ m: "stopLevels" }),
+            setClassicAudioMixerInputProps: async (...a) => calls.push({ m: "clInput", a }),
+            setClassicAudioMixerMasterProps: async (...a) => calls.push({ m: "clMaster", a }),
+            setClassicAudioResetPeaks: async (...a) => calls.push({ m: "clReset", a })
+        };
+        const ws = createMockWs();
+        await executeAtemCommand(ws, { cmd: "setAudioChannel", system: "fairlight", channelId: 1, gainDb: -6, mixOption: "afv", balance: 15 }, { atem: audioAtem, isConnected: true });
+        await executeAtemCommand(ws, { cmd: "setAudioMaster", system: "fairlight", gainDb: -1.5, followFadeToBlack: true }, { atem: audioAtem, isConnected: true });
+        await executeAtemCommand(ws, { cmd: "setAudioSendLevels", enabled: true }, { atem: audioAtem, isConnected: true });
+        await executeAtemCommand(ws, { cmd: "resetAudioPeaks", system: "fairlight" }, { atem: audioAtem, isConnected: true });
+        await executeAtemCommand(ws, { cmd: "setAudioChannel", system: "classic", channelId: 1, gainDb: -100, mixOption: "off" }, { atem: audioAtem, isConnected: true });
+
+        assert.deepStrictEqual(calls.find(c => c.m === "flSource").a, [1, "-65280", { faderGain: -600, balance: 3000, mixOption: 4 }]);
+        assert.deepStrictEqual(calls.find(c => c.m === "flMaster").a, [{ faderGain: -150, followFadeToBlack: true }]);
+        assert(calls.some(c => c.m === "startLevels"), "Started Fairlight meter streaming");
+        assert(calls.some(c => c.m === "flReset"), "Reset Fairlight peaks");
+        assert.deepStrictEqual(calls.find(c => c.m === "clInput").a, [1, { gain: -Infinity, mixOption: 0 }]);
+    }
+
+    console.log("  [PASS] Bridge server commands, scaling, SS batch coalescing, 2-way feedback & audio verified\n");
 }
 
 module.exports = { runBridgeTests };

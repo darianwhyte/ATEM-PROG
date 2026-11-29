@@ -274,6 +274,70 @@ function createDefaultGfxState() {
     };
 }
 
+function createDefaultCueStackState() {
+    return {
+        activeIndex: -1,
+        standbyIndex: 0,
+        autoAdvance: true,
+        cues: [
+            {
+                id: "ros_1",
+                number: "1",
+                title: "Walk-In / Holding",
+                notes: "Wide shot + upcoming session overlay",
+                color: "#0ea5e9",
+                durationSec: 300,
+                actions: [
+                    { type: "me.setProgram", me: 0, source: "input1" },
+                    { type: "gfx.take", cueId: "cue_agenda_1" }
+                ]
+            },
+            {
+                id: "ros_2",
+                number: "2",
+                title: "Opening Keynote",
+                notes: "Cut to speaker, take L3, start stage timer",
+                color: "#22c55e",
+                durationSec: 900,
+                actions: [
+                    { type: "me.setProgram", me: 0, source: "input2" },
+                    { type: "gfx.take", cueId: "cue_l3_1" },
+                    { type: "gfx.timerStart", cueId: "cue_timer_1" }
+                ]
+            },
+            {
+                id: "ros_3",
+                number: "3",
+                title: "Clean Fullscreen / Q&A",
+                notes: "Clear main GFX and cut back to wide",
+                color: "#f59e0b",
+                durationSec: 600,
+                actions: [
+                    { type: "me.setProgram", me: 0, source: "input1" },
+                    { type: "gfx.outAll" }
+                ]
+            }
+        ]
+    };
+}
+
+function createDefaultAudioState() {
+    return {
+        system: "fairlight",
+        master: {
+            gainDb: 0,
+            followFadeToBlack: false,
+            leftDb: -100,
+            rightDb: -100,
+            leftPeakDb: -100,
+            rightPeakDb: -100
+        },
+        channels: {},
+        metersActive: false,
+        _hardwareSynced: false
+    };
+}
+
 let state = {
     projectName: "Untitled Show",
     sources: [],
@@ -295,6 +359,8 @@ let state = {
     customSSPresets: [],
     customBusPages: [],
     gfx: createDefaultGfxState(),
+    cueStack: createDefaultCueStackState(),
+    audio: createDefaultAudioState(),
     streaming: createDefaultStreamingState(),
     recording: createDefaultRecordingState(),
     resources: {

@@ -71,6 +71,18 @@ function getGfxEngineRef() {
     return null;
 }
 
+function getCueStackRef() {
+    if (typeof CueStackEngine !== "undefined") return CueStackEngine;
+    if (typeof globalThis !== "undefined" && globalThis.CueStackEngine) return globalThis.CueStackEngine;
+    return null;
+}
+
+function getAudioEngineRef() {
+    if (typeof AudioMixerEngine !== "undefined") return AudioMixerEngine;
+    if (typeof globalThis !== "undefined" && globalThis.AudioMixerEngine) return globalThis.AudioMixerEngine;
+    return null;
+}
+
 function resolveGfxCueRef(eng, cueRef) {
     if (!eng) return null;
     const cues = eng.ensureGfxState?.()?.cues || [];
@@ -452,6 +464,80 @@ const HANDLERS = {
             flash: a.flash
         });
         return null;
+    },
+
+    "cuestack.go"() {
+        const cs = getCueStackRef();
+        if (!cs) return "CueStackEngine unavailable";
+        const stateObj = cs.ensureState?.();
+        if (!stateObj?.cues?.length) return "Cue stack is empty";
+        cs.go();
+        return null;
+    },
+    "cuestack.next"() {
+        const cs = getCueStackRef();
+        if (!cs) return "CueStackEngine unavailable";
+        return cs.next() ? null : "Cue stack is empty";
+    },
+    "cuestack.prev"() {
+        const cs = getCueStackRef();
+        if (!cs) return "CueStackEngine unavailable";
+        return cs.prev() ? null : "Cue stack is empty";
+    },
+    "cuestack.reset"() {
+        const cs = getCueStackRef();
+        if (!cs) return "CueStackEngine unavailable";
+        cs.resetShow();
+        return null;
+    },
+    "cuestack.fire"(a) {
+        const cs = getCueStackRef();
+        if (!cs) return "CueStackEngine unavailable";
+        const ref = a.cueId ?? a.cue ?? a.index;
+        const cue = cs.getCue?.(ref);
+        if (!cue) return "Cue stack item not found";
+        cs.fireCue(cue.id);
+        return null;
+    },
+    "cuestack.standby"(a) {
+        const cs = getCueStackRef();
+        if (!cs) return "CueStackEngine unavailable";
+        const ref = a.cueId ?? a.cue ?? a.index;
+        return cs.standby?.(ref) ? null : "Cue stack item not found";
+    },
+
+    "audio.setMixOption"(a) {
+        const eng = getAudioEngineRef();
+        if (!eng) return "AudioMixerEngine unavailable";
+        return eng.setChannelMixOption(a.channel ?? a.channelId ?? a.key, a.mixOption) ? null : "Invalid audio channel or mixOption";
+    },
+    "audio.setGain"(a) {
+        const eng = getAudioEngineRef();
+        if (!eng) return "AudioMixerEngine unavailable";
+        return eng.setChannelGain(a.channel ?? a.channelId ?? a.key, a.gainDb ?? a.gain) ? null : "Audio channel not found";
+    },
+    "audio.setBalance"(a) {
+        const eng = getAudioEngineRef();
+        if (!eng) return "AudioMixerEngine unavailable";
+        return eng.setChannelBalance(a.channel ?? a.channelId ?? a.key, a.balance) ? null : "Audio channel not found";
+    },
+    "audio.setMasterGain"(a) {
+        const eng = getAudioEngineRef();
+        if (!eng) return "AudioMixerEngine unavailable";
+        eng.setMasterGain(a.gainDb ?? a.gain);
+        return null;
+    },
+    "audio.setMasterFTB"(a) {
+        const eng = getAudioEngineRef();
+        if (!eng) return "AudioMixerEngine unavailable";
+        eng.setMasterFollowFTB(a.enabled !== undefined ? !!a.enabled : !(eng.ensureState?.().master?.followFadeToBlack));
+        return null;
+    },
+    "audio.resetPeaks"(a) {
+        const eng = getAudioEngineRef();
+        if (!eng) return "AudioMixerEngine unavailable";
+        eng.resetPeaks(a.channel ?? a.channelId ?? null);
+        return null;
     }
 };
 
@@ -586,6 +672,46 @@ function parseOscPath(address, args = []) {
                 const vis = args[2] !== undefined ? toBool(args[2]) : (args[1] === undefined || String(args[1]).trim() !== "");
                 return { type: "gfx.timerMessage", cueId: args[0], message: msg, visible: vis, replace: toBool(args[3]), flash: toBool(args[4]) };
             }
+        }
+        return null;
+    }
+
+    // /atem/cuestack/...
+    if (parts[0] === "cuestack" && parts.length >= 2) {
+        const sub = parts[1];
+        if (sub === "go") return { type: "cuestack.go" };
+        if (sub === "next") return { type: "cuestack.next" };
+        if (sub === "prev") return { type: "cuestack.prev" };
+        if (sub === "reset") return { type: "cuestack.reset" };
+        if (sub === "fire" || sub === "standby") {
+            const actType = sub === "fire" ? "cuestack.fire" : "cuestack.standby";
+            const raw = args[0];
+            if (raw === undefined || raw === null || raw === "") return null;
+            const cs = getCueStackRef();
+            const cues = cs?.ensureState?.()?.cues || [];
+            const str = String(raw).trim();
+            if (cues.some(c => c.id === str)) return { type: actType, cueId: str };
+            if (/^\d+$/.test(str)) {
+                const num = parseInt(str, 10);
+                if (num >= 1) return { type: actType, index: num - 1 };
+            }
+            return { type: actType, cueId: str };
+        }
+        return null;
+    }
+
+    // /atem/audio/...
+    if (parts[0] === "audio" && parts.length >= 2) {
+        if (parts[1] === "resetPeaks") return { type: "audio.resetPeaks" };
+        if (parts[1] === "master" && parts.length >= 3) {
+            if (parts[2] === "gain") return { type: "audio.setMasterGain", gainDb: Number(args[0]) };
+            if (parts[2] === "ftb") return { type: "audio.setMasterFTB", enabled: toBool(args[0]) };
+        }
+        if (parts[1] === "channel" && parts.length >= 4) {
+            const ch = parts[2];
+            if (parts[3] === "mix") return { type: "audio.setMixOption", channel: ch, mixOption: String(args[0] ?? "off") };
+            if (parts[3] === "gain") return { type: "audio.setGain", channel: ch, gainDb: Number(args[0]) };
+            if (parts[3] === "balance") return { type: "audio.setBalance", channel: ch, balance: Number(args[0]) };
         }
         return null;
     }

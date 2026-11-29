@@ -180,6 +180,51 @@ export function buildStudioSummary() {
         })
     } : null;
 
+    const csState = state.cueStack && typeof state.cueStack === "object" ? state.cueStack : null;
+    const cueStack = csState ? (() => {
+        const cues = Array.isArray(csState.cues) ? csState.cues : [];
+        const activeIdx = Number.isInteger(csState.activeIndex) ? csState.activeIndex : -1;
+        const standbyIdx = Number.isInteger(csState.standbyIndex) ? csState.standbyIndex : 0;
+        const activeCue = activeIdx >= 0 ? cues[activeIdx] || null : null;
+        const standbyCue = standbyIdx >= 0 ? cues[standbyIdx] || null : null;
+        return {
+            activeIndex: activeIdx,
+            standbyIndex: standbyIdx,
+            autoAdvance: csState.autoAdvance !== false,
+            count: cues.length,
+            activeCue: activeCue ? { id: activeCue.id, number: activeCue.number, title: activeCue.title } : null,
+            standbyCue: standbyCue ? { id: standbyCue.id, number: standbyCue.number, title: standbyCue.title } : null,
+            cues: cues.map((c, idx) => ({
+                index: idx,
+                id: c.id,
+                number: c.number || String(idx + 1),
+                title: c.title || `Cue ${idx + 1}`,
+                notes: c.notes || "",
+                color: c.color || "#0ea5e9",
+                durationSec: Number(c.durationSec) || 0,
+                actionCount: Array.isArray(c.actions) ? c.actions.length : 0
+            }))
+        };
+    })() : null;
+
+    const audEng = typeof globalThis !== "undefined" ? globalThis.AudioMixerEngine : null;
+    const audState = state.audio && typeof state.audio === "object" ? state.audio : null;
+    const audio = audState ? {
+        system: audState.system || "fairlight",
+        master: {
+            gainDb: Number(audState.master?.gainDb) || 0,
+            followFadeToBlack: !!audState.master?.followFadeToBlack
+        },
+        channels: (audEng?.getSortedChannels ? audEng.getSortedChannels() : Object.values(audState.channels || {})).map(ch => ({
+            key: String(ch.key || ch.id),
+            id: Number(ch.id) || 0,
+            label: ch.displayLabel || ch.label || `CH ${ch.id}`,
+            gainDb: Number(ch.gainDb) || 0,
+            balance: Number(ch.balance) || 0,
+            mixOption: ch.mixOption || "off"
+        }))
+    } : null;
+
     const outputSources = mapSourceList(getSourcesForDestination("output"));
     return {
         projectName: state.projectName || "Untitled Show",
@@ -195,6 +240,8 @@ export function buildStudioSummary() {
         macros,
         activeClips,
         gfx,
+        cueStack,
+        audio,
         streaming: state.streaming ? {
             status: state.streaming.status || "idle",
             serviceName: state.streaming.serviceName || "",

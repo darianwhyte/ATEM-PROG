@@ -100,7 +100,7 @@ const AppUI = (() => {
     }
 
     function navigate(viewName) {
-        const allowed = new Set(["start", "switcher", "compose", "gfx", "routing", "macros", "media"]);
+        const allowed = new Set(["start", "switcher", "compose", "gfx", "cuestack", "audio", "routing", "macros", "media"]);
         if (!allowed.has(viewName)) return;
         activeView = viewName;
         renderShell();
@@ -140,6 +140,8 @@ const AppUI = (() => {
             { id: "switcher", label: "Switcher" },
             { id: "compose", label: "Compose" },
             { id: "gfx", label: "GFX" },
+            { id: "cuestack", label: "Cue Stack" },
+            { id: "audio", label: "Audio" },
             { id: "routing", label: "Routing" },
             { id: "macros", label: "Macros" },
             { id: "media", label: "Media" }
@@ -300,7 +302,7 @@ const AppUI = (() => {
     function snapshotScrollState(root) {
         const saved = [];
         if (!root?.querySelectorAll) return saved;
-        const els = root.querySelectorAll(".switcher-main, .sw-block-body, .pane-body, .inspector-body, .busmap-table-wrap, .start-page, .drawer-scroll, .ss-preset-tray, .gfx-rundown-list, .gfx-inspector-body, .gfx-stage-col");
+        const els = root.querySelectorAll(".switcher-main, .sw-block-body, .pane-body, .inspector-body, .busmap-table-wrap, .start-page, .drawer-scroll, .ss-preset-tray, .gfx-rundown-list, .gfx-inspector-body, .gfx-stage-col, .cs-list, .cs-inspector-body, .aud-strips");
         els.forEach((el, idx) => {
             if (el.scrollTop > 0 || el.scrollLeft > 0) {
                 const blockId = el.closest?.("[data-block-id]")?.dataset?.blockId || null;
@@ -312,7 +314,7 @@ const AppUI = (() => {
 
     function restoreScrollState(root, saved) {
         if (!root?.querySelectorAll || !saved?.length) return;
-        const els = root.querySelectorAll(".switcher-main, .sw-block-body, .pane-body, .inspector-body, .busmap-table-wrap, .start-page, .drawer-scroll, .ss-preset-tray, .gfx-rundown-list, .gfx-inspector-body, .gfx-stage-col");
+        const els = root.querySelectorAll(".switcher-main, .sw-block-body, .pane-body, .inspector-body, .busmap-table-wrap, .start-page, .drawer-scroll, .ss-preset-tray, .gfx-rundown-list, .gfx-inspector-body, .gfx-stage-col, .cs-list, .cs-inspector-body, .aud-strips");
         saved.forEach(item => {
             let target = null;
             if (item.blockId && item.cls.includes("sw-block-body")) {
@@ -347,6 +349,10 @@ const AppUI = (() => {
             ViewCompose.render(vp);
         } else if (activeView === "gfx" && typeof ViewGfx !== "undefined") {
             ViewGfx.render(vp);
+        } else if (activeView === "cuestack" && typeof ViewCueStack !== "undefined") {
+            ViewCueStack.render(vp);
+        } else if (activeView === "audio" && typeof ViewAudio !== "undefined") {
+            ViewAudio.render(vp);
         } else if (activeView === "routing") {
             ViewRouting.render(vp);
         } else if (activeView === "macros") {
@@ -374,6 +380,8 @@ const AppUI = (() => {
             if (typeof ViewCompose.syncLiveStageOverlays === "function") ViewCompose.syncLiveStageOverlays();
         } else if (activeView === "gfx" && typeof ViewGfx !== "undefined") {
             ViewGfx.renderLiveTick();
+        } else if (activeView === "audio" && typeof ViewAudio !== "undefined") {
+            ViewAudio.renderLiveMeters();
         } else if (activeView === "routing" && typeof ViewRouting !== "undefined") {
             ViewRouting.renderPreviewCanvas();
         }
@@ -441,7 +449,7 @@ const AppUI = (() => {
         "chromaColor", "chromaCorrection", "chromaSpill",
         "patternSize", "patternSoftness", "borderWidth", "borderColor",
         "superSourceArt", "dskClip", "dskGain", "dskMask", "generatorColor",
-        "streamTick", "recordTick", "gfxTransform"
+        "streamTick", "recordTick", "gfxTransform", "audioGain", "audioBalance", "audioLevels"
     ]);
 
     function refresh(reason = "state") {

@@ -172,6 +172,7 @@
             <button class="remote-nav-btn" data-tab="ss" id="tabBtnSS" style="display:none;">SuperSource</button>
             <button class="remote-nav-btn" data-tab="dsk">DSK</button>
             <button class="remote-nav-btn" data-tab="gfx">GFX</button>
+            <button class="remote-nav-btn" data-tab="cuestack">Cues</button>
             <button class="remote-nav-btn" data-tab="macros">Macros</button>
             <button class="remote-nav-btn" data-tab="tally">Tally</button>
         </div>
@@ -1031,6 +1032,57 @@
         }));
     }
 
+    function renderCueStackTab(body) {
+        const cs = studio?.cueStack || null;
+        if (!cs) {
+            body.innerHTML = `<div class="muted">Run-of-Show Cue Stack unavailable on this host.</div>`;
+            return;
+        }
+        const cues = Array.isArray(cs.cues) ? cs.cues : [];
+        const liveCue = cs.activeIndex >= 0 ? cues[cs.activeIndex] || null : null;
+        const nextCue = cues[cs.standbyIndex] || null;
+        body.innerHTML = `
+            <div class="take-bar" style="grid-template-columns:1.5fr 0.6fr 0.6fr 0.6fr;">
+                <button class="btn btn-pvw solid take-big" id="btnRemCsGo" ${cues.length ? "" : "disabled"}>▶ GO${nextCue ? ` · #${esc(nextCue.number)}` : ""}</button>
+                <button class="btn take-big" id="btnRemCsPrev" ${cues.length ? "" : "disabled"}>◀</button>
+                <button class="btn take-big" id="btnRemCsNext" ${cues.length ? "" : "disabled"}>▶</button>
+                <button class="btn take-big" id="btnRemCsReset" ${cues.length ? "" : "disabled"}>↺</button>
+            </div>
+            <div class="remote-subrow" style="justify-content:space-between; padding:8px 12px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border); font-size:13px;">
+                <span><strong>LIVE:</strong> ${liveCue ? `#${esc(liveCue.number)} ${esc(liveCue.title)}` : "Ready"}</span>
+                <span><strong>NEXT:</strong> ${nextCue ? `#${esc(nextCue.number)} ${esc(nextCue.title)}` : "None"}</span>
+            </div>
+            <div class="custom-me-grid">
+                ${cues.map((c, idx) => {
+                    const isLive = cs.activeIndex === idx;
+                    const isNext = cs.standbyIndex === idx;
+                    return `
+                        <div class="me-desk-card" data-rem-cs-cue="${esc(c.id)}" style="${isLive ? "border-color:var(--pgm);" : (isNext ? "border-color:var(--pvw);" : "")}">
+                            <div class="field-row" style="justify-content:space-between; gap:6px;">
+                                <strong style="font-size:15px;">#${esc(c.number)} · ${esc(c.title)}</strong>
+                                <div class="field-row" style="gap:4px;">
+                                    ${isLive ? `<span class="macro-impact-pill red">LIVE</span>` : ""}
+                                    ${isNext ? `<span class="macro-impact-pill" style="background:rgba(34,197,94,0.2);color:#4ade80;border:1px solid #22c55e;">NEXT</span>` : ""}
+                                </div>
+                            </div>
+                            ${c.notes ? `<div class="muted" style="font-size:12px;">${esc(c.notes)}</div>` : ""}
+                            <div class="take-bar" style="grid-template-columns:1fr 1fr;">
+                                <button class="btn ${isNext ? "btn-pvw solid" : ""}" data-rem-cs-standby="${esc(c.id)}">Standby</button>
+                                <button class="btn btn-accent-soft" data-rem-cs-fire="${esc(c.id)}">GO Now</button>
+                            </div>
+                        </div>
+                    `;
+                }).join("") || `<div class="muted">No cues in rundown.</div>`}
+            </div>
+        `;
+        body.querySelector("#btnRemCsGo")?.addEventListener("click", () => sendAction({ type: "cuestack.go" }));
+        body.querySelector("#btnRemCsPrev")?.addEventListener("click", () => sendAction({ type: "cuestack.prev" }));
+        body.querySelector("#btnRemCsNext")?.addEventListener("click", () => sendAction({ type: "cuestack.next" }));
+        body.querySelector("#btnRemCsReset")?.addEventListener("click", () => sendAction({ type: "cuestack.reset" }));
+        body.querySelectorAll("[data-rem-cs-standby]").forEach(b => b.addEventListener("click", () => sendAction({ type: "cuestack.standby", cueId: b.dataset.remCsStandby })));
+        body.querySelectorAll("[data-rem-cs-fire]").forEach(b => b.addEventListener("click", () => sendAction({ type: "cuestack.fire", cueId: b.dataset.remCsFire })));
+    }
+
     function renderMacrosTab(body) {
         const macs = studio.macros || [];
         const populatedBanks = Array.from(new Set(macs.map(m => Math.floor(Number(m.index) / 10)))).sort((a, b) => a - b);
@@ -1109,6 +1161,7 @@
         else if (activeTab === "ss") renderSuperSourceTab(body);
         else if (activeTab === "dsk") renderDSKTab(body);
         else if (activeTab === "gfx") renderGfxTab(body);
+        else if (activeTab === "cuestack") renderCueStackTab(body);
         else if (activeTab === "macros") renderMacrosTab(body);
         else if (activeTab === "tally") renderTallyTab(body, mes);
 

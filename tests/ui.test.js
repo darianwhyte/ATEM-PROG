@@ -1863,6 +1863,220 @@ const AtemUiTestSuite = (() => {
                     }
                 }
             ]
+        },
+        {
+            name: "21. UI E2E: Run-of-Show Cue Stack — Engine, Action Builder, Switcher Panel, OSC & Touch Remote",
+            tests: [
+                {
+                    name: "Cue Stack CRUD, GO transport with wait/auto-advance, OSC, History/Portable persistence, Switcher & Remote",
+                    async fn() {
+                        resetFreshProfile("ATEM 2 M/E Constellation HD");
+                        if (typeof createDefaultGfxState === "function") state.gfx = createDefaultGfxState();
+                        if (typeof createDefaultCueStackState === "function") state.cueStack = createDefaultCueStackState();
+                        GfxEngine.outAll();
+                        assert(typeof CueStackEngine !== "undefined" && typeof ViewCueStack !== "undefined", "CueStackEngine & ViewCueStack exposed globally");
+
+                        const cs0 = CueStackEngine.ensureState();
+                        assertEqual(cs0.cues.length, 3, "Default cue stack initializes 3 starter cues");
+                        assertEqual(cs0.activeIndex, -1, "Starts with activeIndex=-1");
+                        assertEqual(cs0.standbyIndex, 0, "Starts armed on Cue 1");
+
+                        // 1. Fire Cue 1 via go() -> updates Switcher PGM, takes GFX overlay, advances standby to index 1
+                        const go1 = await CueStackEngine.go();
+                        assert(go1.ok && go1.firedIndex === 0, "GO fires standby cue 0");
+                        assertEqual(state.workspaces[0].data.source, "input1", "Cue 1 switches M/E 1 PGM to input1");
+                        assertEqual(GfxEngine.getSlot("program", "main").onAirCueId, "cue_agenda_1", "Cue 1 takes Upcoming Session overlay");
+                        assertEqual(cs0.activeIndex, 0, "Active index moves to 0");
+                        assertEqual(cs0.standbyIndex, 1, "Auto-advance arms Cue 2");
+
+                        // 2. Capture Current Look & add cue.wait action + verify async GO execution
+                        await CueStackEngine.go(); // Fires Cue 2 (PGM input2 + cue_l3_1 + timerStart)
+                        assertEqual(state.workspaces[0].data.source, "input2", "Cue 2 switches M/E 1 PGM to input2");
+                        GfxEngine.timerPause("cue_timer_1");
+
+                        const snapCue = CueStackEngine.captureCurrentStateAsCue("Captured Look");
+                        assert(!!snapCue && snapCue.actions.some(a => a.type === "me.setProgram" && a.source === "input2"), "captureCurrentStateAsCue captures live PGM & GFX");
+                        CueStackEngine.addCueAction(snapCue.id, { type: "cue.wait", ms: 20 });
+                        CueStackEngine.addCueAction(snapCue.id, { type: "me.setProgram", me: 0, source: "input3" });
+                        const waitRes = await CueStackEngine.fireCue(snapCue.id);
+                        assert(waitRes.ok && waitRes.results.some(r => r.type === "cue.wait"), "fireCue awaits cue.wait delay cleanly");
+                        assertEqual(state.workspaces[0].data.source, "input3", "Post-wait action executes onto M/E 1 PGM");
+
+                        // 3. Reorder, duplicate, export/import & delete
+                        const dupCue = CueStackEngine.duplicateCue(snapCue.id);
+                        assert(!!dupCue && dupCue.id !== snapCue.id, "duplicateCue clones with distinct ID");
+                        const exported = CueStackEngine.exportJson();
+                        assertEqual(exported.format, "atem-prog-cuestack", "exportJson writes format header");
+                        CueStackEngine.deleteCue(dupCue.id);
+                        assert(!CueStackEngine.getCue(dupCue.id), "deleteCue removes cue cleanly");
+
+                        const impRes = CueStackEngine.importJson(JSON.stringify(exported), { replace: true });
+                        assert(impRes.ok && impRes.count === exported.cues.length, "importJson round-trips Cue Stack");
+
+                        // 4. Unified AtemActions & OSC routing
+                        CueStackEngine.resetShow();
+                        assertEqual(CueStackEngine.getState().activeIndex, -1, "resetShow clears activeIndex");
+                        assertEqual(CueStackEngine.getState().standbyIndex, 0, "resetShow arms Cue 1");
+                        assert(AtemActions.dispatchOsc("/atem/cuestack/next").ok, "OSC /atem/cuestack/next succeeds");
+                        assertEqual(CueStackEngine.getState().standbyIndex, 1, "OSC next advances standby");
+                        assert(AtemActions.dispatchOsc("/atem/cuestack/prev").ok, "OSC /atem/cuestack/prev succeeds");
+                        assertEqual(CueStackEngine.getState().standbyIndex, 0, "OSC prev rewinds standby");
+                        assert(AtemActions.dispatchOsc("/atem/cuestack/standby", [3]).ok, "OSC standby 3 arms 3rd cue");
+                        assertEqual(CueStackEngine.getState().standbyIndex, 2, "1-based OSC standby maps to index 2");
+                        assert(AtemActions.dispatchOsc("/atem/cuestack/fire", [1]).ok, "OSC fire 1 executes Cue 1");
+                        assertEqual(CueStackEngine.getState().activeIndex, 0, "OSC fire 1 updates activeIndex");
+
+                        // 5. HistoryManager & Portable Show File preservation
+                        HistoryManager.checkpoint();
+                        const titleBefore = CueStackEngine.getCue("ros_1").title;
+                        CueStackEngine.updateCue("ros_1", { title: "Edited Keynote Hold" });
+                        HistoryManager.undo();
+                        assertEqual(CueStackEngine.getCue("ros_1").title, titleBefore, "History undo restores Cue Stack state");
+                        HistoryManager.redo();
+                        assertEqual(CueStackEngine.getCue("ros_1").title, "Edited Keynote Hold", "History redo restores edited Cue Stack");
+
+                        const compact = JSON.parse(HistoryManager.captureCompactState());
+                        assert(!!compact.cueStack && Array.isArray(compact.cueStack.cues), "Portable snapshot captures cueStack");
+
+                        // 6. Cue Stack Studio DOM View & Action Builder
+                        const stage = getStage();
+                        ViewCueStack.render(stage);
+                        assert(!!stage.querySelector("#btnCsGo") && !!stage.querySelector(".cs-list"), "ViewCueStack renders transport bar & cue rundown");
+                        stage.querySelector("#selCsAddAction").value = "dsk.auto";
+                        const selCue = CueStackEngine.getCue(ViewCueStack.getSelectedCueId());
+                        const beforeActLen = selCue.actions.length;
+                        stage.querySelector("#btnCsAddAction").click();
+                        assertEqual(selCue.actions.length, beforeActLen + 1, "Inspector + Add appends selected action to cue");
+
+                        // 7. Switcher Console Cue Stack Panel
+                        ViewSwitcher.render(stage);
+                        stage.querySelector("#btnSwLayout")?.click();
+                        const csChk = stage.querySelector('[data-vis-blk="cueStack"]');
+                        assert(!!csChk, "Switcher Customize Layout includes Run-of-Show Cue Stack panel toggle");
+                        csChk.click();
+                        const csPanel = stage.querySelector('[data-block-id="cueStack"]');
+                        assert(!!csPanel && !!csPanel.querySelector("[data-sw-cs-go]"), "Switcher mounts Cue Stack panel with GO button");
+                        CueStackEngine.resetShow();
+                        csPanel.querySelector("[data-sw-cs-go]").click();
+                        assertEqual(CueStackEngine.getState().activeIndex, 0, "Switcher Cue Stack GO triggers cue 1");
+
+                        // 8. Touch Remote (remote.html) Cues Tab
+                        const summary = AtemBridge.buildStudioSummary();
+                        assert(summary.cueStack && summary.cueStack.cues.length > 0, "buildStudioSummary exposes cueStack state");
+                        const iframe = document.createElement("iframe");
+                        iframe.src = "remote.html";
+                        iframe.style.cssText = "position:fixed;left:-2000px;top:0;width:1024px;height:768px;border:0;";
+                        document.body.appendChild(iframe);
+                        try {
+                            await new Promise((resolve, reject) => {
+                                const t = setTimeout(() => reject(new Error("remote.html iframe load timeout")), 5000);
+                                iframe.onload = () => { clearTimeout(t); resolve(); };
+                                iframe.onerror = () => { clearTimeout(t); reject(new Error("remote.html iframe failed")); };
+                            });
+                            const rw = iframe.contentWindow;
+                            const rd = iframe.contentDocument;
+                            const emitted = [];
+                            rw.__ATEM_REMOTE_ON_ACTION__ = (a) => emitted.push(a);
+                            rw.__ATEM_REMOTE__.applyStudioState(summary);
+                            rw.__ATEM_REMOTE__.setTab("cuestack");
+
+                            assert(!!rd.querySelector('#remTabs [data-tab="cuestack"]'), "Touch Remote includes Cues tab");
+                            assert(!!rd.querySelector("#btnRemCsGo"), "Touch Remote Cues tab renders GO transport button");
+                            rd.querySelector("#btnRemCsGo").click();
+                            assertEqual(emitted[emitted.length - 1]?.type, "cuestack.go", "Remote GO button emits cuestack.go");
+                        } finally {
+                            iframe.remove();
+                        }
+                        GfxEngine.outAll();
+                    }
+                }
+            ]
+        },
+        {
+            name: "22. UI E2E: Basic Audio Mixer & 2-Way Hardware Audio Feedback",
+            tests: [
+                {
+                    name: "AudioMixerEngine, ViewAudio strips, OSC control, History undo & 15Hz live meter feedback",
+                    async fn() {
+                        resetFreshProfile("ATEM Mini Extreme");
+                        if (typeof createDefaultAudioState === "function") state.audio = createDefaultAudioState();
+                        assert(typeof AudioMixerEngine !== "undefined" && typeof ViewAudio !== "undefined", "AudioMixerEngine & ViewAudio exposed globally");
+
+                        const stage = getStage();
+                        ViewAudio.render(stage);
+                        assert(stage.querySelectorAll("[data-aud-ch]").length >= 4, "ViewAudio renders channel strips");
+                        assert(!!stage.querySelector("[data-aud-master]"), "ViewAudio renders Master Out strip");
+
+                        // 1. Outbound controls over mock hardware transport
+                        const sent = [];
+                        AtemBridge._attachMockTransport({ readyState: 1, send: (raw) => sent.push(JSON.parse(raw)) }, { connected: true, liveSync: true });
+                        try {
+                            stage.querySelector('[data-aud-mix="1:on"]')?.click();
+                            assertEqual(AudioMixerEngine.resolveChannel("1").mixOption, "on", "Clicking ON sets channel 1 mixOption to on");
+                            assert(sent.some(m => m.cmd === "setAudioChannel" && m.channelId === 1 && m.mixOption === "on"), "Live sync emits setAudioChannel mixOption");
+
+                            const fader = stage.querySelector('[data-aud-fader="1"]');
+                            fader.value = "-6";
+                            fader.dispatchEvent(new Event("input", { bubbles: true }));
+                            assertEqual(AudioMixerEngine.resolveChannel("1").gainDb, -6, "Moving fader updates channel gainDb");
+                            assert(sent.some(m => m.cmd === "setAudioChannel" && m.channelId === 1 && m.gainDb === -6), "Moving fader emits throttled setAudioChannel gainDb");
+
+                            // 2. Unified AtemActions / OSC control
+                            assert(AtemActions.dispatchOsc("/atem/audio/channel/2/mix", ["afv"]).ok, "OSC /atem/audio/channel/2/mix succeeds");
+                            assertEqual(AudioMixerEngine.resolveChannel("2").mixOption, "afv", "OSC updates channel 2 to AFV");
+                            assert(AtemActions.dispatchOsc("/atem/audio/master/gain", [-3.5]).ok, "OSC /atem/audio/master/gain succeeds");
+                            assertEqual(state.audio.master.gainDb, -3.5, "OSC updates Master gainDb");
+                            assert(AtemActions.dispatchOsc("/atem/audio/master/ftb", [1]).ok, "OSC /atem/audio/master/ftb succeeds");
+                            assertEqual(state.audio.master.followFadeToBlack, true, "OSC enables Master Follow FTB");
+
+                            // 3. Inbound Hardware Snapshot & Live VU Meters
+                            AtemBridge.applyHardwareSnapshot({
+                                product: "ATEM Mini Extreme",
+                                videoMode: 13,
+                                mixEffects: [],
+                                auxilliaries: [],
+                                downstreamKeyers: [],
+                                audio: {
+                                    system: "fairlight",
+                                    master: { gainDb: -1.5, followFadeToBlack: false },
+                                    channels: [
+                                        { id: 1, key: "1", sourceId: "-65280", gainDb: -4, balance: 0, mixOption: "on" },
+                                        { id: 3, key: "3", sourceId: "-65280", gainDb: -12, balance: 5, mixOption: "afv" }
+                                    ]
+                                }
+                            }, { fullPull: true });
+                            assertEqual(state.audio._hardwareSynced, true, "Inbound hardware audio snapshot marks _hardwareSynced");
+                            assertEqual(AudioMixerEngine.resolveChannel("3").gainDb, -12, "Inbound hardware snapshot syncs channel 3 gainDb");
+
+                            ViewAudio.render(stage);
+                            AtemBridge._handleMockMessage({
+                                type: "audioLevels",
+                                master: { leftDb: -6, rightDb: -12, leftPeakDb: -3, rightPeakDb: -6 },
+                                channels: { "3": { leftDb: -10, rightDb: -15, leftPeakDb: -5, rightPeakDb: -8 } }
+                            });
+                            const mHeight = stage.querySelector("[data-aud-master-l]")?.style.height || "0%";
+                            const cHeight = stage.querySelector('[data-aud-meter-l="3"]')?.style.height || "0%";
+                            assert(parseFloat(mHeight) > 50, "Inbound audioLevels updates Master VU bar height in place");
+                            assert(parseFloat(cHeight) > 40, "Inbound audioLevels updates Channel 3 VU bar height in place");
+
+                            stage.querySelector("#btnAudioResetPeaks")?.click();
+                            assertEqual(state.audio.master.leftPeakDb, -100, "Reset Peaks clears Master peak hold");
+                            assert(sent.some(m => m.cmd === "resetAudioPeaks"), "Reset Peaks dispatches resetAudioPeaks to bridge");
+
+                            // 4. Undo/Redo + Companion Feedback Summary
+                            const summary = AtemBridge.buildStudioSummary();
+                            assert(summary.audio && summary.audio.channels.length >= 2, "buildStudioSummary exposes compact audio channels");
+
+                            HistoryManager.checkpoint();
+                            AudioMixerEngine.setChannelMixOption("3", "off");
+                            HistoryManager.undo();
+                            assertEqual(AudioMixerEngine.resolveChannel("3").mixOption, "afv", "History undo restores channel mixOption");
+                        } finally {
+                            AtemBridge._detachMockTransport();
+                        }
+                    }
+                }
+            ]
         }
     ];
 

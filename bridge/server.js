@@ -517,6 +517,7 @@ hardwareAtem.on("connected", () => {
 hardwareAtem.on("disconnected", () => {
     isConnected = false;
     stopDurationPolling();
+    stopAudioLevelFlush();
     busMappingStore.clear();
     ssBatchInFlight.clear();
     ssBatchPending.clear();
@@ -528,6 +529,47 @@ hardwareAtem.on("disconnected", () => {
 hardwareAtem.on("error", (err) => {
     console.error("[ATEM Bridge] Error:", err);
     broadcast({ type: "error", message: String(err?.message || err) });
+});
+
+let audioLevelFlushTimer = null;
+let pendingAudioLevels = { master: null, channels: {} };
+function stopAudioLevelFlush() {
+    if (audioLevelFlushTimer) {
+        clearTimeout(audioLevelFlushTimer);
+        audioLevelFlushTimer = null;
+    }
+    pendingAudioLevels = { master: null, channels: {} };
+}
+function toDb(rawVal) {
+    const n = Number(rawVal);
+    return Number.isFinite(n) ? Math.max(-100, Math.min(6, Math.round(n) / 100)) : -100;
+}
+hardwareAtem.on("levelChanged", (lvl) => {
+    if (!isConnected || !lvl?.levels) return;
+    const lv = lvl.levels;
+    const entry = {
+        leftDb: toDb(lv.outputLeftLevel ?? lv.leftLevel ?? -10000),
+        rightDb: toDb(lv.outputRightLevel ?? lv.rightLevel ?? -10000),
+        leftPeakDb: toDb(lv.outputLeftPeak ?? lv.leftPeak ?? -10000),
+        rightPeakDb: toDb(lv.outputRightPeak ?? lv.rightPeak ?? -10000)
+    };
+    if (lvl.type === "master") {
+        pendingAudioLevels.master = entry;
+    } else if (lvl.type === "source") {
+        // NOTE: atem-connection lvl.source is BigInt — always convert to String before JSON
+        pendingAudioLevels.channels[String(lvl.index)] = entry;
+    }
+    if (!audioLevelFlushTimer) {
+        audioLevelFlushTimer = setTimeout(() => {
+            audioLevelFlushTimer = null;
+            const payload = pendingAudioLevels;
+            pendingAudioLevels = { master: null, channels: {} };
+            if (isConnected && (payload.master || Object.keys(payload.channels).length)) {
+                broadcast({ type: "audioLevels", master: payload.master, channels: payload.channels });
+            }
+        }, 66);
+        audioLevelFlushTimer.unref?.();
+    }
 });
 
 let stateThrottleTimer = null;

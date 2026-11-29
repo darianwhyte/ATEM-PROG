@@ -30,7 +30,9 @@ const HistoryManager = (() => {
         "previewMode",
         "activeDSK",
         "gfxTick",
-        "gfxTimerDraft"
+        "gfxTimerDraft",
+        "cueStackSelect",
+        "audioLevels"
     ]);
 
     // Continuous drag/slider reasons that coalesce into a single undo step per gesture
@@ -57,7 +59,9 @@ const HistoryManager = (() => {
         "dskGain",
         "dskMask",
         "generatorColor",
-        "gfxTransform"
+        "gfxTransform",
+        "audioGain",
+        "audioBalance"
     ]);
 
     let _undoStack = [];
@@ -132,6 +136,25 @@ const HistoryManager = (() => {
             customSSPresets: Array.isArray(state.customSSPresets) ? state.customSSPresets : [],
             customBusPages: Array.isArray(state.customBusPages) ? state.customBusPages : [],
             gfx: state.gfx || null,
+            cueStack: state.cueStack || null,
+            audio: state.audio ? {
+                system: state.audio.system || "fairlight",
+                master: {
+                    gainDb: Number(state.audio.master?.gainDb) || 0,
+                    followFadeToBlack: !!state.audio.master?.followFadeToBlack
+                },
+                channels: Object.fromEntries(
+                    Object.entries(state.audio.channels || {}).map(([k, ch]) => [k, {
+                        id: Number(ch.id) || 1,
+                        key: String(ch.key || k),
+                        sourceId: String(ch.sourceId || "-65280"),
+                        label: String(ch.label || `Ch ${k}`),
+                        gainDb: Number(ch.gainDb) || 0,
+                        balance: Number(ch.balance) || 0,
+                        mixOption: ch.mixOption || "off"
+                    }])
+                )
+            } : null,
             streaming: state.streaming ? {
                 serviceName: state.streaming.serviceName || "YouTube",
                 url: state.streaming.url || "",
@@ -300,6 +323,62 @@ const HistoryManager = (() => {
                 };
             } else {
                 state.gfx = defGfx;
+            }
+        }
+        if (typeof createDefaultCueStackState === "function") {
+            const defCs = createDefaultCueStackState();
+            const cs = snap.cueStack;
+            if (cs && typeof cs === "object") {
+                const cues = Array.isArray(cs.cues) ? cs.cues : defCs.cues;
+                const maxIdx = cues.length - 1;
+                const aIdx = Number.isInteger(Number(cs.activeIndex)) ? Number(cs.activeIndex) : -1;
+                const sIdx = Number.isInteger(Number(cs.standbyIndex)) ? Number(cs.standbyIndex) : 0;
+                state.cueStack = {
+                    activeIndex: aIdx >= -1 && aIdx <= maxIdx ? aIdx : -1,
+                    standbyIndex: cues.length ? Math.max(0, Math.min(maxIdx, sIdx)) : 0,
+                    autoAdvance: cs.autoAdvance !== false,
+                    cues
+                };
+            } else {
+                state.cueStack = defCs;
+            }
+        }
+        if (typeof createDefaultAudioState === "function") {
+            const defAud = createDefaultAudioState();
+            const a = snap.audio;
+            if (a && typeof a === "object") {
+                const channels = {};
+                Object.entries(a.channels || {}).forEach(([k, ch]) => {
+                    if (!ch) return;
+                    const cur = state.audio?.channels?.[k] || {};
+                    channels[k] = {
+                        id: Number(ch.id) || 1,
+                        key: String(ch.key || k),
+                        sourceId: String(ch.sourceId || "-65280"),
+                        label: String(ch.label || `Ch ${k}`),
+                        gainDb: Number(ch.gainDb) || 0,
+                        balance: Number(ch.balance) || 0,
+                        mixOption: ["off", "on", "afv"].includes(ch.mixOption) ? ch.mixOption : "off",
+                        leftDb: cur.leftDb ?? -100,
+                        rightDb: cur.rightDb ?? -100,
+                        leftPeakDb: cur.leftPeakDb ?? -100,
+                        rightPeakDb: cur.rightPeakDb ?? -100
+                    };
+                });
+                state.audio = {
+                    ...defAud,
+                    system: a.system === "classic" ? "classic" : "fairlight",
+                    master: {
+                        ...defAud.master,
+                        gainDb: Number(a.master?.gainDb) || 0,
+                        followFadeToBlack: !!a.master?.followFadeToBlack
+                    },
+                    channels,
+                    metersActive: !!state.audio?.metersActive,
+                    _hardwareSynced: !!state.audio?._hardwareSynced
+                };
+            } else {
+                state.audio = defAud;
             }
         }
         if (snap.streaming) {

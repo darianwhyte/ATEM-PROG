@@ -1184,6 +1184,40 @@ export function renderBlockHtml(blockKey, fallbackMeWs, ctx) {
         return shell("Broadcast GFX", rightHtml, body);
     }
 
+    if (type === "cueStack") {
+        const cs = state.cueStack || { activeIndex: -1, standbyIndex: 0, cues: [] };
+        const cues = Array.isArray(cs.cues) ? cs.cues : [];
+        const liveCue = cs.activeIndex >= 0 ? cues[cs.activeIndex] || null : null;
+        const nextCue = cues[cs.standbyIndex] || null;
+        const rightHtml = `
+            <button type="button" class="btn btn-xs" data-sw-cs-prev ${cues.length ? "" : "disabled"} title="Prev Standby">◀</button>
+            <button type="button" class="btn btn-xs" data-sw-cs-next ${cues.length ? "" : "disabled"} title="Next Standby">▶</button>
+            <button type="button" class="btn btn-xs" data-sw-cs-reset ${cues.length ? "" : "disabled"} title="Reset Show">↺</button>
+            <button type="button" class="btn btn-xs btn-ghost" data-sw-open-cuestack title="Open full Cue Stack">Open ↗</button>
+        `;
+        const body = cues.length ? `
+            <div style="display:flex; flex-direction:column; gap:6px;">
+                <div class="field-row" style="justify-content:space-between; gap:6px;">
+                    <button type="button" class="btn btn-sm btn-pvw solid" data-sw-cs-go style="flex:1; font-weight:800;">
+                        ▶ GO${nextCue ? ` · #${esc(nextCue.number)} ${esc(nextCue.title)}` : ""}
+                    </button>
+                </div>
+                <div class="muted" style="font-size:10.5px; display:flex; justify-content:space-between;">
+                    <span>LIVE: <strong>${liveCue ? `#${esc(liveCue.number)} ${esc(liveCue.title)}` : "Ready"}</strong></span>
+                    <span>${cues.length} cue(s)</span>
+                </div>
+                <div style="display:flex; flex-wrap:wrap; gap:4px;">
+                    ${cues.slice(0, 8).map((c, i) => {
+                        const isLive = cs.activeIndex === i;
+                        const isNext = cs.standbyIndex === i;
+                        return `<button type="button" class="btn btn-xs ${isLive ? "btn-pgm solid" : (isNext ? "btn-pvw solid" : "")}" data-sw-cs-fire="${esc(c.id)}">#${esc(c.number || i + 1)} ${esc(c.title)}</button>`;
+                    }).join("")}
+                </div>
+            </div>
+        ` : `<div class="muted" style="font-size:11px;">Cue stack is empty. Open <strong>Cue Stack</strong> to add cues.</div>`;
+        return shell("Run-of-Show Cue Stack", rightHtml, body);
+    }
+
     if (type === "streamRec") {
         const st = state.streaming || {};
         const rec = state.recording || {};

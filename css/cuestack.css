@@ -1,0 +1,214 @@
+/* =========================================================================
+   ATEM-PROG — RUN-OF-SHOW CUE STACK WORKSPACE (css/cuestack.css)
+   ========================================================================= */
+
+.cs-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 390px;
+    gap: 12px;
+    height: 100%;
+    padding: 12px;
+    overflow: hidden;
+}
+
+@media (max-width: 1040px) {
+    .cs-workspace {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr auto;
+        overflow-y: auto;
+    }
+}
+
+.cs-main-col {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    min-height: 0;
+}
+
+.cs-transport-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+}
+
+.cs-go-btn {
+    background: linear-gradient(135deg, #16a34a, #15803d);
+    color: #ffffff;
+    border: 1px solid #22c55e;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    padding: 8px 16px;
+    border-radius: 7px;
+    cursor: pointer;
+    box-shadow: 0 2px 10px rgba(22, 163, 74, 0.25);
+}
+
+.cs-go-btn:hover:not(:disabled) {
+    filter: brightness(1.08);
+}
+
+.cs-go-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    box-shadow: none;
+}
+
+.cs-status-strip {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 10px;
+    padding: 9px 12px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    font-size: 12px;
+}
+
+.cs-status-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.cs-status-cell strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.cs-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-right: 2px;
+}
+
+.cs-row {
+    display: grid;
+    grid-template-columns: 6px 46px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.cs-row:hover {
+    border-color: var(--accent);
+}
+
+.cs-row.is-selected {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--bg-surface) 88%, var(--accent) 12%);
+}
+
+.cs-row.is-live {
+    border-color: #ef4444;
+    box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.35);
+}
+
+.cs-row.is-standby {
+    border-color: #22c55e;
+}
+
+.cs-swatch {
+    width: 6px;
+    height: 100%;
+    min-height: 36px;
+    border-radius: 4px;
+}
+
+.cs-num {
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-weight: 800;
+    font-size: 13px;
+    text-align: center;
+    padding: 4px 6px;
+    border-radius: 5px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+}
+
+.cs-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 5px;
+}
+
+.cs-action-chip {
+    font-size: 10px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+
+.cs-inspector {
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.cs-inspector-head {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.cs-inspector-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.cs-action-card {
+    padding: 8px;
+    border-radius: 7px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.cs-color-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    padding: 0;
+}
+
+.cs-color-dot.active {
+    border-color: #ffffff;
+    box-shadow: 0 0 0 1px var(--accent);
+}

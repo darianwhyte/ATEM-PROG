@@ -480,6 +480,7 @@ const ViewSwitcher = (() => {
             aux: "Aux Outputs",
             macros: "Macro Pads",
             gfx: "Broadcast GFX",
+            cueStack: "Cue Stack",
             sources: "Quick Sources",
             ...(hasSR ? { streamRec: "Stream & Record" } : {})
         };
@@ -495,6 +496,7 @@ const ViewSwitcher = (() => {
             aux: "Aux Outputs",
             macros: "Macro Pads",
             gfx: "Broadcast GFX",
+            cueStack: "Cue Stack",
             sources: "Quick Sources",
             ...(hasSR ? { streamRec: "Stream & Record" } : {})
         };
@@ -1257,6 +1259,14 @@ const ViewSwitcher = (() => {
             const isVis = btn.dataset.vis === "1";
             AtemActions.dispatch({ type: "gfx.timerMessage", cueId: btn.dataset.swGfxTmsg, visible: !isVis });
         }));
+
+        // Run-of-Show Cue Stack panel
+        container.querySelectorAll("[data-sw-open-cuestack]").forEach(btn => btn.addEventListener("click", () => AppUI.navigate("cuestack")));
+        container.querySelectorAll("[data-sw-cs-go]").forEach(btn => btn.addEventListener("click", () => AtemActions.dispatch({ type: "cuestack.go" })));
+        container.querySelectorAll("[data-sw-cs-prev]").forEach(btn => btn.addEventListener("click", () => AtemActions.dispatch({ type: "cuestack.prev" })));
+        container.querySelectorAll("[data-sw-cs-next]").forEach(btn => btn.addEventListener("click", () => AtemActions.dispatch({ type: "cuestack.next" })));
+        container.querySelectorAll("[data-sw-cs-reset]").forEach(btn => btn.addEventListener("click", () => AtemActions.dispatch({ type: "cuestack.reset" })));
+        container.querySelectorAll("[data-sw-cs-fire]").forEach(btn => btn.addEventListener("click", () => AtemActions.dispatch({ type: "cuestack.fire", cueId: btn.dataset.swCsFire })));
 
         renderCanvases();
         restoreSwitcherScrolls(container, scrollSnap);

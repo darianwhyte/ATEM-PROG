@@ -543,6 +543,11 @@ export function applyHardwareSnapshot(snap, { fullPull = false, selective = null
             if (ctx.isAtemConnected?.()) send({ cmd: "pullMacros" });
         }
 
+        // Sync Hardware Audio Mixer state (Fairlight / Classic)
+        if (snap.audio && typeof AudioMixerEngine !== "undefined" && typeof AudioMixerEngine.applyHardwareAudioSnapshot === "function") {
+            AudioMixerEngine.applyHardwareAudioSnapshot(snap.audio, { isOutboundGuarded });
+        }
+
         if (fullPull || selective) {
             buildSources();
             if (typeof HistoryManager !== "undefined") HistoryManager.checkpoint();

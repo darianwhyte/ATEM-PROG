@@ -42,7 +42,19 @@ const OSC_EXAMPLES = [
     "/atem/gfx/timer/toggle [cueId]",
     "/atem/gfx/timer/reset [cueId] [duration]",
     "/atem/gfx/timer/adjust [cueId] <deltaSec>",
-    "/atem/gfx/timer/message [cueId] [text] [visible] [replace] [flash]"
+    "/atem/gfx/timer/message [cueId] [text] [visible] [replace] [flash]",
+    "/atem/cuestack/go",
+    "/atem/cuestack/next",
+    "/atem/cuestack/prev",
+    "/atem/cuestack/fire <cueId|cueNumber>",
+    "/atem/cuestack/standby <cueId|cueNumber>",
+    "/atem/cuestack/reset",
+    "/atem/audio/channel/<id>/mix <off|on|afv>",
+    "/atem/audio/channel/<id>/gain <dB>",
+    "/atem/audio/channel/<id>/balance <-50..50>",
+    "/atem/audio/master/gain <dB>",
+    "/atem/audio/master/ftb <0|1>",
+    "/atem/audio/resetPeaks"
 ];
 
 function parseOscPacket(buf) {

@@ -280,6 +280,10 @@ const AtemBridge = (() => {
         } else if (msg.type === "oscTargets") {
             oscTargets = Array.isArray(msg.targets) ? msg.targets : [];
             emit();
+        } else if (msg.type === "audioLevels") {
+            if (typeof AudioMixerEngine !== "undefined" && typeof AudioMixerEngine.applyLiveLevels === "function") {
+                AudioMixerEngine.applyLiveLevels(msg);
+            }
         } else if (msg.type === "gfxDataPush" && msg.data) {
             if (typeof GfxEngine !== "undefined" && typeof GfxEngine.applyExternalData === "function") {
                 GfxEngine.applyExternalData(msg.data);
@@ -620,6 +624,21 @@ const AtemBridge = (() => {
         return send({ cmd: "syncOscFeedbackNow", targetId: targetId || null });
     }
 
+    function sendAudioCommand(payload, { throttleKey = null, guardKey = null, alwaysIfConnected = false } = {}) {
+        if (!payload || !atemConnected) return false;
+        if (!alwaysIfConnected && (!liveSyncEnabled || _applyingHardwareEcho)) return false;
+        if (guardKey) markOutboundGuard(guardKey);
+        if (throttleKey) {
+            markOutboundGuard(throttleKey);
+            sendThrottled(throttleKey, 50, () => {
+                markOutboundGuard(throttleKey);
+                send(payload);
+            });
+            return true;
+        }
+        return send(payload);
+    }
+
     return {
         init,
         connect,
@@ -648,6 +667,7 @@ const AtemBridge = (() => {
         addOscTarget,
         removeOscTarget,
         syncOscFeedbackNow,
+        sendAudioCommand,
         publishStudioStateNow: schedulePublishStudioState,
         publishGfxState(gfx) {
             if (!bridgeOpen || !gfx) return false;

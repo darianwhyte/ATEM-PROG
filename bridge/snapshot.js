@@ -419,6 +419,74 @@ function buildCompactHardwareSnapshotFor(s = {}, store = null) {
         }))
     } : null;
 
+    const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+    function buildAudioSnapshot(stateObj) {
+        if (stateObj?.fairlight) {
+            const fl = stateObj.fairlight;
+            const rawMaster = Number(fl.master?.properties?.faderGain ?? 0) / 100;
+            const masterGain = Number.isFinite(rawMaster) ? Math.max(-100, Math.min(10, round2(rawMaster))) : -100;
+            const channels = [];
+            Object.entries(fl.inputs || {}).forEach(([chIdStr, inp]) => {
+                if (!inp || !inp.sources) return;
+                const srcEntries = Object.entries(inp.sources).filter(([, v]) => !!v);
+                if (!srcEntries.length) return;
+                srcEntries.forEach(([sourceId, srcObj], idx) => {
+                    const p = srcObj.properties || {};
+                    const rawG = Number(p.faderGain ?? 0) / 100;
+                    const gainDb = Number.isFinite(rawG) ? Math.max(-100, Math.min(10, round2(rawG))) : -100;
+                    const bal = Math.max(-50, Math.min(50, Math.round((Number(p.balance) || 0) / 200)));
+                    const mixOption = p.mixOption === 2 ? "on" : (p.mixOption === 4 ? "afv" : "off");
+                    channels.push({
+                        id: Number(chIdStr) || 0,
+                        key: srcEntries.length > 1 && idx > 0 ? `${chIdStr}:${sourceId}` : String(chIdStr),
+                        sourceId: String(sourceId),
+                        gainDb,
+                        balance: bal,
+                        mixOption
+                    });
+                });
+            });
+            return {
+                system: "fairlight",
+                master: {
+                    gainDb: masterGain,
+                    followFadeToBlack: !!(fl.master?.properties?.followFadeToBlack)
+                },
+                channels
+            };
+        }
+        if (stateObj?.audio) {
+            const ca = stateObj.audio;
+            const rawM = Number(ca.master?.gain);
+            const masterGain = Number.isFinite(rawM) ? Math.max(-100, Math.min(6, round2(rawM))) : -100;
+            const channels = Object.entries(ca.channels || {})
+                .filter(([, ch]) => !!ch)
+                .map(([chIdStr, ch]) => {
+                    const rawG = Number(ch.gain);
+                    return {
+                        id: Number(chIdStr) || 0,
+                        key: String(chIdStr),
+                        sourceId: "classic",
+                        gainDb: Number.isFinite(rawG) ? Math.max(-100, Math.min(6, round2(rawG))) : -100,
+                        balance: Math.max(-50, Math.min(50, Math.round(Number(ch.balance) || 0))),
+                        mixOption: ch.mixOption === 1 ? "on" : (ch.mixOption === 2 ? "afv" : "off")
+                    };
+                });
+            return {
+                system: "classic",
+                master: {
+                    gainDb: masterGain,
+                    followFadeToBlack: !!(ca.master?.followFadeToBlack)
+                },
+                channels
+            };
+        }
+        return null;
+    }
+
+    const audio = buildAudioSnapshot(s);
+
     return {
         product: s.info?.productIdentifier || "",
         videoMode: s.settings?.videoMode ?? 13,
@@ -432,6 +500,7 @@ function buildCompactHardwareSnapshotFor(s = {}, store = null) {
         busFollowRules: store ? store.serialize() : [],
         streaming,
         recording,
+        audio,
         inputs,
         stills,
         clips,
