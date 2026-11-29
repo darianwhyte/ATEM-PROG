@@ -81,8 +81,24 @@
             </select>
         </div>
         <div class="field-row" style="flex-wrap:wrap;">
-            <button class="btn" id="btnOpenRemote" style="flex:1;">📱 Touch Remote (Tablet / Phone)</button>
-            <button class="btn" id="btnOpenTests">🧪 Engine Tests</button>
+            <button class="btn" id="btnOpenRemote" style="flex:1;">📱 Touch Remote</button>
+            <button class="btn" id="btnOpenGfx" style="flex:1;">📺 Live GFX (/gfx)</button>
+            <button class="btn" id="btnOpenTests">🧪 Tests</button>
+        </div>
+    </div>
+
+    <div class="card" style="display:flex; flex-direction:column; gap:8px;">
+        <div class="field-row" style="justify-content:space-between;">
+            <span class="section-label">Bridge Health &amp; Soak Telemetry</span>
+            <button class="btn btn-xs" id="btnCopyDiag" title="Copy JSON health & logs for troubleshooting">📋 Copy Diagnostics</button>
+        </div>
+        <div id="healthGrid" class="mono muted" style="display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; font-size:11px;">
+            <div>Studio WS: <strong id="hlStudio">0</strong></div>
+            <div>SSE Feeds: <strong id="hlSse">0</strong></div>
+            <div>OSC Targets: <strong id="hlOsc">0</strong></div>
+            <div>Actions OK/Rej: <strong id="hlAct">0 / 0</strong></div>
+            <div>OSC Pkts Sent: <strong id="hlOscPkts">0</strong></div>
+            <div>Memory RSS: <strong id="hlMem">--</strong></div>
         </div>
     </div>
 
@@ -198,6 +214,16 @@
             const logBox = document.getElementById("logBox");
             logBox.textContent = (data.logs || []).join("\n") || "Service ready.";
             logBox.scrollTop = logBox.scrollHeight;
+
+            if (data.health) {
+                const h = data.health;
+                document.getElementById("hlStudio").textContent = String(h.clients?.studio ?? 0);
+                document.getElementById("hlSse").textContent = String(h.clients?.sse ?? 0);
+                document.getElementById("hlOsc").textContent = String(h.clients?.oscTargets ?? 0);
+                document.getElementById("hlAct").textContent = `${h.metrics?.actionsDispatched ?? 0} / ${h.metrics?.actionsRejected ?? 0}`;
+                document.getElementById("hlOscPkts").textContent = String(h.metrics?.oscPacketsSent ?? 0);
+                document.getElementById("hlMem").textContent = h.metrics?.rssMb !== undefined ? `${h.metrics.rssMb} MB` : "--";
+            }
         } catch {
             document.getElementById("svcBadge").textContent = "● Stopped";
             document.getElementById("svcBadge").className = "badge red";
@@ -271,7 +297,22 @@
         window.open(`/?startup=${encodeURIComponent(mode)}`, "_blank");
     });
     document.getElementById("btnOpenRemote").addEventListener("click", () => window.open("/remote.html", "_blank"));
+    document.getElementById("btnOpenGfx").addEventListener("click", () => window.open("/gfx", "_blank"));
     document.getElementById("btnOpenTests").addEventListener("click", () => window.open("/tests.html", "_blank"));
+    document.getElementById("btnCopyDiag").addEventListener("click", async () => {
+        const btn = document.getElementById("btnCopyDiag");
+        try {
+            const resp = await fetch("/api/health");
+            const health = await resp.json();
+            const diag = { health, logs: statusData?.logs || [], capturedAt: new Date().toISOString() };
+            await navigator.clipboard?.writeText(JSON.stringify(diag, null, 2));
+            btn.textContent = "Copied!";
+            setTimeout(() => { btn.textContent = "📋 Copy Diagnostics"; }, 1400);
+        } catch {
+            btn.textContent = "Failed";
+            setTimeout(() => { btn.textContent = "📋 Copy Diagnostics"; }, 1400);
+        }
+    });
     document.getElementById("btnScanLan").addEventListener("click", () => {
         if (ws.readyState === 1) ws.send(JSON.stringify({ cmd: "discover" }));
     });

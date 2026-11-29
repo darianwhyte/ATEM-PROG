@@ -1,6 +1,7 @@
-# Node.js Bridge Dependencies
+# Node.js Bridge Dependencies & packaged releases
 bridge/node_modules/
 bridge/*.log
+dist/
 
 # Local sample assets & temporary exports
 Thumbnails/

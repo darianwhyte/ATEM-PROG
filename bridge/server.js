@@ -32,9 +32,24 @@ const {
 
 const HOST = process.env.ATEM_BRIDGE_HOST || "0.0.0.0";
 const PORT = parseInt(process.env.ATEM_BRIDGE_PORT || "8993", 10);
+const BRIDGE_VERSION = (() => {
+    try { return require("./package.json").version || "1.0.0"; } catch { return "1.0.0"; }
+})();
 const APP_ROOT = path.resolve(__dirname, "..");
 const STARTED_AT = Date.now();
 const serviceLogs = [];
+const soakMetrics = {
+    wsConnectionsTotal: 0,
+    actionsDispatched: 0,
+    actionsRejected: 0,
+    oscPacketsSent: 0,
+    audioLevelFlushes: 0,
+    atemConnects: 0,
+    atemDisconnects: 0,
+    lastAtemError: "",
+    lastStudioPublishAt: 0,
+    lastHardwareStateAt: 0
+};
 
 function addLog(msg) {
     const entry = `[${new Date().toLocaleTimeString()}] ${msg}`;
@@ -209,11 +224,41 @@ function emitFeedbackUpdate({ statusChanged = false } = {}) {
         broadcastSse("status", { atem, updatedAt: Date.now() });
     }
     if (Object.keys(oscDiff).length > 0) {
-        oscFeedbackSender.sendEntries(oscDiff);
+        soakMetrics.oscPacketsSent += oscFeedbackSender.sendEntries(oscDiff);
     }
 }
 
+function buildHealthPayload() {
+    const mem = process.memoryUsage();
+    let studioClients = 0;
+    if (wss) {
+        wss.clients.forEach(c => {
+            if (c.readyState === 1 && c._isStudioClient) studioClients++;
+        });
+    }
+    return {
+        ok: true,
+        version: BRIDGE_VERSION,
+        nodeVersion: process.version,
+        platform: process.platform,
+        uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
+        atem: getAtemStatusSummary(),
+        clients: {
+            wsTotal: wss ? wss.clients.size : 0,
+            studio: studioClients,
+            sse: sseClients.size,
+            oscTargets: oscFeedbackSender.listTargets().length
+        },
+        metrics: {
+            ...soakMetrics,
+            rssMb: Math.round((mem.rss / 1048576) * 10) / 10,
+            heapUsedMb: Math.round((mem.heapUsed / 1048576) * 10) / 10
+        }
+    };
+}
+
 function dispatchActionWithAck(payload, { timeoutMs = 400 } = {}) {
+    soakMetrics.actionsDispatched++;
     const reqId = `act_${nextAckReqId++}`;
     const forwardedClients = broadcastToStudioClients({ ...payload, reqId });
     if (forwardedClients === 0) {
@@ -226,7 +271,10 @@ function dispatchActionWithAck(payload, { timeoutMs = 400 } = {}) {
         }, Math.max(50, Number(timeoutMs) || 400));
         timer.unref?.();
         pendingActionAcks.set(reqId, {
-            resolve: (result) => resolve({ ...result, forwardedClients }),
+            resolve: (result) => {
+                if (result?.ok === false) soakMetrics.actionsRejected++;
+                resolve({ ...result, forwardedClients });
+            },
             timer
         });
     });
@@ -275,22 +323,43 @@ const server = http.createServer(async (req, res) => {
 
         const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
 
+        // Bridge Health & Soak Telemetry API (LAN-guarded)
+        if (reqPath === "/api/health") {
+            if (req.method !== "GET") {
+                res.writeHead(405, { "Content-Type": "application/json; charset=utf-8" });
+                res.end(JSON.stringify({ ok: false, error: "Method Not Allowed" }));
+                return;
+            }
+            if (!isLocalOrLanRequest(req)) {
+                res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+                res.end(JSON.stringify({ ok: false, error: "Forbidden" }));
+                return;
+            }
+            res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+            res.end(JSON.stringify(buildHealthPayload()));
+            return;
+        }
+
         // Launcher Status API
         if (reqPath === "/api/status") {
             const lanIps = getLanIPv4Addresses();
             const payload = {
                 ok: true,
+                version: BRIDGE_VERSION,
                 host: HOST,
                 port: PORT,
                 lanEnabled: HOST === "0.0.0.0",
                 uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
                 clients: wss ? wss.clients.size : 0,
                 atem: getAtemStatusSummary(),
+                health: buildHealthPayload(),
                 urls: {
                     local: `http://127.0.0.1:${PORT}/`,
                     launcher: `http://127.0.0.1:${PORT}/launcher.html`,
                     remoteLocal: `http://127.0.0.1:${PORT}/remote.html`,
                     gfxLocal: `http://127.0.0.1:${PORT}/gfx`,
+                    variables: `http://127.0.0.1:${PORT}/api/variables`,
+                    events: `http://127.0.0.1:${PORT}/api/events`,
                     tests: `http://127.0.0.1:${PORT}/tests.html`,
                     lan: lanIps.map(item => ({
                         iface: item.iface,
@@ -502,6 +571,8 @@ function startDurationPolling() {
 
 hardwareAtem.on("connected", () => {
     isConnected = true;
+    soakMetrics.atemConnects++;
+    soakMetrics.lastHardwareStateAt = Date.now();
     startDurationPolling();
     console.log(`[ATEM Bridge] Connected to ${currentIp} (${hardwareAtem.state?.info?.productIdentifier || "ATEM"})`);
     broadcast({
@@ -516,6 +587,7 @@ hardwareAtem.on("connected", () => {
 
 hardwareAtem.on("disconnected", () => {
     isConnected = false;
+    soakMetrics.atemDisconnects++;
     stopDurationPolling();
     stopAudioLevelFlush();
     busMappingStore.clear();
@@ -527,6 +599,7 @@ hardwareAtem.on("disconnected", () => {
 });
 
 hardwareAtem.on("error", (err) => {
+    soakMetrics.lastAtemError = String(err?.message || err);
     console.error("[ATEM Bridge] Error:", err);
     broadcast({ type: "error", message: String(err?.message || err) });
 });
@@ -565,6 +638,7 @@ hardwareAtem.on("levelChanged", (lvl) => {
             const payload = pendingAudioLevels;
             pendingAudioLevels = { master: null, channels: {} };
             if (isConnected && (payload.master || Object.keys(payload.channels).length)) {
+                soakMetrics.audioLevelFlushes++;
                 broadcast({ type: "audioLevels", master: payload.master, channels: payload.channels });
             }
         }, 66);
@@ -584,7 +658,10 @@ function scheduleStateBroadcast() {
     const delayMs = hasActiveHardwareTransition() ? 33 : 60;
     stateThrottleTimer = setTimeout(() => {
         stateThrottleTimer = null;
-        if (isConnected) broadcast({ type: "state", snapshot: buildCompactHardwareSnapshot() });
+        if (isConnected) {
+            soakMetrics.lastHardwareStateAt = Date.now();
+            broadcast({ type: "state", snapshot: buildCompactHardwareSnapshot() });
+        }
     }, delayMs);
 }
 hardwareAtem.on("stateChanged", scheduleStateBroadcast);
@@ -620,6 +697,7 @@ async function handleCommand(ws, msg) {
 
     if (cmd === "publishStudioState" && msg.studio) {
         latestStudioState = msg.studio;
+        soakMetrics.lastStudioPublishAt = Date.now();
         const raw = JSON.stringify({ type: "studioState", studio: latestStudioState });
         wss.clients.forEach(client => {
             if (client !== ws && client.readyState === 1) client.send(raw);
@@ -715,6 +793,7 @@ async function handleCommand(ws, msg) {
 }
 
 wss.on("connection", (ws) => {
+    soakMetrics.wsConnectionsTotal++;
     ws.send(JSON.stringify({
         type: "status",
         bridgeReady: true,
@@ -781,5 +860,6 @@ module.exports = {
     buildFeedbackVariables,
     buildOscFeedbackMap,
     diffMaps,
-    findRemovedKeys
+    findRemovedKeys,
+    buildHealthPayload
 };

@@ -19,7 +19,8 @@ const {
     buildFeedbackVariables,
     buildOscFeedbackMap,
     diffMaps,
-    findRemovedKeys
+    findRemovedKeys,
+    buildHealthPayload
 } = require(path.join(__dirname, "..", "bridge", "server.js"));
 const { createBusMappingStore } = require(path.join(__dirname, "..", "bridge", "bus-mapping.js"));
 
@@ -865,6 +866,11 @@ async function runBridgeTests() {
         assert(calls.some(c => c.m === "startLevels"), "Started Fairlight meter streaming");
         assert(calls.some(c => c.m === "flReset"), "Reset Fairlight peaks");
         assert.deepStrictEqual(calls.find(c => c.m === "clInput").a, [1, { gain: -Infinity, mixOption: 0 }]);
+
+        const health = buildHealthPayload();
+        assert.strictEqual(health.ok, true);
+        assert(typeof health.version === "string" && health.version.length > 0, "buildHealthPayload returns bridge version");
+        assert(Number.isFinite(health.metrics.rssMb) && health.metrics.rssMb > 0, "buildHealthPayload reports positive RSS memory");
     }
 
     console.log("  [PASS] Bridge server commands, scaling, SS batch coalescing, 2-way feedback & audio verified\n");
