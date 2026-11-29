@@ -16,6 +16,12 @@ const defaultSsBatchInFlight = new Map();
 const defaultSsBatchPending = new Map();
 const defaultClipUploads = new Map();
 
+function finiteIntOr(val, fallback) {
+    if (val === undefined || val === null || val === "") return fallback;
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.round(n) : fallback;
+}
+
 async function flushSSBoxesBatch(targetAtem, ssId, list) {
     const cmds = [];
     const fallbacks = [];
@@ -111,7 +117,7 @@ async function executeAtemCommand(ws, msg, ctx = {}) {
             case "setTransitionParam": {
                 const me = Number(msg.me) || 0;
                 if (msg.dipInput !== undefined) {
-                    await atem.setDipTransitionSettings({ input: Number(msg.dipInput) || 2001 }, me);
+                    await atem.setDipTransitionSettings({ input: finiteIntOr(msg.dipInput, 2001) }, me);
                 }
                 if (msg.wipePattern !== undefined || msg.wipeReverse !== undefined) {
                     const patEnum = Enums.Pattern || {};
@@ -464,17 +470,17 @@ async function executeAtemCommand(ws, msg, ctx = {}) {
                             await atem.setDownstreamKeyTie(!!d.tie, idx);
                             await atem.setDownstreamKeyGeneralProperties({
                                 preMultiply: !!d.preMultiply,
-                                clip: Math.round(Number(d.clip) || 500),
-                                gain: Math.round(Number(d.gain) || 500),
+                                clip: finiteIntOr(d.clip, 500),
+                                gain: finiteIntOr(d.gain, 500),
                                 invert: !!d.invert
                             }, idx);
                             if (d.mask) {
                                 await atem.setDownstreamKeyMaskSettings({
                                     enabled: !!d.mask.enabled,
-                                    top: Math.round(Number(d.mask.top) || 9000),
-                                    bottom: Math.round(Number(d.mask.bottom) || -9000),
-                                    left: Math.round(Number(d.mask.left) || -16000),
-                                    right: Math.round(Number(d.mask.right) || 16000)
+                                    top: finiteIntOr(d.mask.top, 9000),
+                                    bottom: finiteIntOr(d.mask.bottom, -9000),
+                                    left: finiteIntOr(d.mask.left, -16000),
+                                    right: finiteIntOr(d.mask.right, 16000)
                                 }, idx);
                             }
                             pushed++;
@@ -518,7 +524,7 @@ async function executeAtemCommand(ws, msg, ctx = {}) {
                             if (me.transitionParams) {
                                 const tp = me.transitionParams;
                                 if (tp.dipInput !== undefined) {
-                                    await atem.setDipTransitionSettings({ input: Number(tp.dipInput) || 2001 }, meIdx).catch(() => {});
+                                    await atem.setDipTransitionSettings({ input: finiteIntOr(tp.dipInput, 2001) }, meIdx).catch(() => {});
                                 }
                                 if (tp.wipePattern !== undefined || tp.wipeReverse !== undefined) {
                                     const wp = {};
@@ -770,14 +776,20 @@ async function executeAtemCommand(ws, msg, ctx = {}) {
             }
             case "uploadClipStart": {
                 const clipIndex = Math.max(0, Number(msg.clipIndex) || 0);
-                clipUploads.set(clipIndex, { name: String(msg.name || `Clip ${clipIndex + 1}`).slice(0, 64), frames: [] });
+                clipUploads.set(clipIndex, {
+                    name: String(msg.name || `Clip ${clipIndex + 1}`).slice(0, 64),
+                    frames: [],
+                    ownerWs: ws,
+                    updatedAt: Date.now()
+                });
                 break;
             }
             case "uploadClipFrame": {
                 const clipIndex = Math.max(0, Number(msg.clipIndex) || 0);
                 const entry = clipUploads.get(clipIndex);
-                if (entry && msg.rgbaBase64) {
+                if (entry && msg.rgbaBase64 && entry.frames.length < 180) {
                     entry.frames.push(Buffer.from(String(msg.rgbaBase64), "base64"));
+                    entry.updatedAt = Date.now();
                 }
                 break;
             }

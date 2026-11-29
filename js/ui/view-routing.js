@@ -44,7 +44,10 @@ const ViewRouting = (() => {
             if (mvCanvas && typeof PopoutManager !== "undefined") {
                 PopoutManager.renderMultiviewToCanvas(mvCanvas, selectedMvIndex);
                 const mv = getMultiView(selectedMvIndex);
-                const rect = PopoutManager.getMvWindowNormRect(mv.layout, selectedMvWindow);
+                const visualIdx = (mv?.swapPvwPgm && mv.layout !== "16View" && mv.layout !== "4View" && (selectedMvWindow === 0 || selectedMvWindow === 1))
+                    ? (selectedMvWindow === 0 ? 1 : 0)
+                    : selectedMvWindow;
+                const rect = PopoutManager.getMvWindowNormRect(mv.layout, visualIdx);
                 if (rect) {
                     const mctx = mvCanvas.getContext("2d");
                     mctx.save();
@@ -676,7 +679,12 @@ const ViewRouting = (() => {
             if (!canvas) return;
             const r = canvas.getBoundingClientRect();
             const hit = PopoutManager.hitTestMvWindow(mv.layout, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height);
-            if (hit >= 0) { selectedMvWindow = hit; renderMultiViewTab(bodyEl); }
+            if (hit >= 0) {
+                selectedMvWindow = (mv?.swapPvwPgm && mv.layout !== "16View" && mv.layout !== "4View" && (hit === 0 || hit === 1))
+                    ? (hit === 0 ? 1 : 0)
+                    : hit;
+                renderMultiViewTab(bodyEl);
+            }
         });
         bodyEl.querySelector("#rtMvReset")?.addEventListener("click", () => { SwitcherEngine.resetMultiView(selectedMvIndex); renderMultiViewTab(bodyEl); });
         bodyEl.querySelector("#rtMvPopout")?.addEventListener("click", () => PopoutManager.openMultiview(selectedMvIndex));

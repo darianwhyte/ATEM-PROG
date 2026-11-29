@@ -928,7 +928,7 @@ function getSuperSourceArtKeySources() {
 function getMediaPlayerAsset(playerNumber) {
     // 1. Locate the active media slot configuration binding index
     const player = state.mediaPlayers[playerNumber - 1]; // 1-indexed conversion
-    if (!player || !player.mediaId) return null;
+    if (!player || player.mediaId === null || player.mediaId === undefined) return null;
 
     // 2. Locate the corresponding unpacked image object inside the asset pool
     return state.media.find(

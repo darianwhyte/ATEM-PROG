@@ -26,8 +26,18 @@ const {
     parseOscMessages,
     handleCompanionApiRequest,
     startOptionalOscUdpServer,
-    createOscFeedbackSender
+    createOscFeedbackSender,
+    isOscSourceAllowed,
+    MAX_OSC_TARGETS
 } = require("./osc-api");
+const {
+    MIN_TOKEN_LENGTH,
+    isLocalAddress,
+    isPrivateOrLocalHostname,
+    buildSessionCookieHeader,
+    extractTokenFromRequest,
+    createBridgeAuth
+} = require("./auth");
 const {
     encodeOscPacket,
     buildFeedbackVariables,
@@ -91,35 +101,86 @@ const MIME_TYPES = {
     ".ico": "image/x-icon"
 };
 
-function isPrivateOrLocalHostname(hostname) {
-    const h = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
-    if (!h) return false;
-    if (h === "localhost" || h === "127.0.0.1" || h === "::1" || h.endsWith(".local")) return true;
-    const m = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-    if (!m) return false;
-    const [a, b] = [Number(m[1]), Number(m[2])];
-    if (a === 10) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 169 && b === 254) return true;
-    return false;
-}
+const bridgeAuth = createBridgeAuth({ persist: require.main === module });
 
-function isLocalOrLanRequest(req) {
-    const raw = String(req?.socket?.remoteAddress || "").replace(/^::ffff:/i, "");
-    return isPrivateOrLocalHostname(raw);
+function parseListEnv(raw) {
+    return String(raw || "").split(",").map(s => s.trim()).filter(Boolean);
 }
+const oscAllowHosts = parseListEnv(process.env.ATEM_OSC_ALLOW_HOSTS);
 
-function isAllowedWsOrigin(origin, hostHeader) {
-    // Allow non-browser / CLI / standalone file:// (Origin: "null" or omitted)
-    if (!origin || origin === "null") return true;
+function isAllowedWsOrigin(origin, hostHeader, isLocal = false) {
+    // Allow non-browser / CLI / Companion clients with no Origin header.
+    if (!origin) return true;
+    // Allow null origin (e.g. standalone file:// launch) ONLY from localhost.
+    if (origin === "null") return !!isLocal;
     try {
         const parsed = new URL(origin);
         if (hostHeader && parsed.host.toLowerCase() === String(hostHeader).toLowerCase()) return true;
-        return isPrivateOrLocalHostname(parsed.hostname);
+        if (isLocal && isLocalAddress(parsed.hostname)) return true;
+        return false;
     } catch {
         return false;
     }
+}
+
+function isAllowedHttpMutationRequest(req) {
+    const fetchSite = String(req?.headers?.["sec-fetch-site"] || "").toLowerCase();
+    if (fetchSite === "cross-site") return false;
+    const origin = req?.headers?.origin;
+    if (!origin) return true;
+    if (origin === "null") return isLocalAddress(req?.socket?.remoteAddress);
+    try {
+        const parsed = new URL(origin);
+        const hostHeader = String(req?.headers?.host || "").toLowerCase();
+        if (!hostHeader) return false;
+        return parsed.host.toLowerCase() === hostHeader;
+    } catch {
+        return false;
+    }
+}
+
+const HTTP_MUTATION_PATHS = new Set([
+    "/api/auth",
+    "/api/auth/session",
+    "/api/shutdown",
+    "/api/discover",
+    "/api/connect",
+    "/api/disconnect",
+    "/api/action",
+    "/api/gfx/data",
+    "/api/osc/targets"
+]);
+
+function broadcastAuthConfig() {
+    if (!wss) return;
+    const localPayload = JSON.stringify({ type: "authConfig", auth: bridgeAuth.getPublicStatus({ includeToken: true }) });
+    const remotePayload = JSON.stringify({ type: "authConfig", auth: bridgeAuth.getPublicStatus({ includeToken: false }) });
+    wss.clients.forEach(client => {
+        if (client.readyState === 1) {
+            client.send(client._isLocal ? localPayload : remotePayload);
+        }
+    });
+}
+
+function disconnectUnauthorizedClients({ tokenRotated = false, authStateChanged = false } = {}) {
+    const authSt = bridgeAuth.getPublicStatus();
+    if (!authSt.enabled) return;
+    if (wss) {
+        wss.clients.forEach(client => {
+            const trustedLocal = !!(client._isLocal && authSt.trustLocalhost);
+            if (!trustedLocal && (authStateChanged || tokenRotated || !client._authenticated)) {
+                try { client.close(4001, "Authentication required"); } catch {}
+            }
+        });
+    }
+    sseClients.forEach(clientRes => {
+        const meta = clientRes._atemAuth || {};
+        const trustedLocal = !!(meta.isLocal && authSt.trustLocalhost);
+        if (!trustedLocal && (authStateChanged || tokenRotated || !meta.authenticated)) {
+            sseClients.delete(clientRes);
+            try { clientRes.end(); } catch {}
+        }
+    });
 }
 
 // =========================================================================
@@ -297,14 +358,40 @@ function buildCompactHardwareSnapshot() {
     return buildCompactHardwareSnapshotFor(hardwareAtem.state || {}, busMappingStore);
 }
 
-const server = http.createServer(async (req, res) => {
+async function handleHttpRequest(req, res) {
     try {
+        let reqPath = "/";
+        try {
+            const parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
+            reqPath = path.posix.normalize(decodeURIComponent(parsedUrl.pathname));
+        } catch {
+            res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "Malformed request URL." }));
+            return;
+        }
+
+        if ((req.method === "POST" || req.method === "DELETE") && HTTP_MUTATION_PATHS.has(reqPath) && !isAllowedHttpMutationRequest(req)) {
+            res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "Forbidden cross-origin mutation." }));
+            return;
+        }
+        if (req.method === "POST" && HTTP_MUTATION_PATHS.has(reqPath)) {
+            const contentType = String(req.headers?.["content-type"] || "").toLowerCase();
+            if (!contentType.includes("application/json")) {
+                res.writeHead(415, { "Content-Type": "application/json; charset=utf-8" });
+                res.end(JSON.stringify({ ok: false, error: "Content-Type must be application/json." }));
+                return;
+            }
+        }
+
         // Companion, GFX Data & Automation HTTP/OSC endpoints
         const handledCompanion = await handleCompanionApiRequest(req, res, {
+            pathname: reqPath,
             getStudioState: () => latestStudioState,
             getAtemStatus: getAtemStatusSummary,
             getFeedbackVariables: () => latestFeedbackVars,
-            registerSseClient: (clientRes) => {
+            registerSseClient: (clientRes, clientReq) => {
+                clientRes._atemAuth = bridgeAuth.isAuthorizedRequest(clientReq);
                 sseClients.add(clientRes);
                 return () => sseClients.delete(clientRes);
             },
@@ -322,7 +409,8 @@ const server = http.createServer(async (req, res) => {
                 broadcast({ type: "oscTargets", targets: oscFeedbackSender.listTargets() });
                 return resRemove;
             },
-            isLocalOrLanRequest,
+            isLocalOrLanRequest: (r) => bridgeAuth.isLocalOrLanRequest(r),
+            authorizeRequest: (r) => bridgeAuth.isAuthorizedRequest(r),
             forwardToStudioClients: broadcastToStudioClients,
             dispatchActionWithAck,
             getGfxData: () => latestGfxData,
@@ -334,18 +422,119 @@ const server = http.createServer(async (req, res) => {
         });
         if (handledCompanion) return;
 
-        const reqPath = decodeURIComponent((req.url || "/").split("?")[0]);
+        const isLocalRequest = () => bridgeAuth.isLocalRequest(req);
 
-        // Bridge Health & Soak Telemetry API (LAN-guarded)
+        const readJsonBody = () => new Promise((resolve) => {
+            let body = "";
+            req.on("data", chunk => {
+                if (body.length < 16384) body += chunk.toString("utf8");
+            });
+            req.on("end", () => {
+                try { resolve(body ? JSON.parse(body) : {}); } catch { resolve({}); }
+            });
+            req.on("error", () => resolve({}));
+        });
+
+        // Bridge LAN Authentication Config API (GET is LAN-visible without token, POST is localhost-only)
+        if (reqPath === "/api/auth") {
+            if (req.method === "GET") {
+                if (!bridgeAuth.isLocalOrLanRequest(req)) {
+                    res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+                    res.end(JSON.stringify({ ok: false, error: "Forbidden" }));
+                    return;
+                }
+                const auth = bridgeAuth.getPublicStatus({ includeToken: isLocalRequest() });
+                res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+                res.end(JSON.stringify({ ok: true, auth }));
+                return;
+            }
+            if (req.method === "POST") {
+                if (!isLocalRequest()) {
+                    res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+                    res.end(JSON.stringify({ ok: false, error: "Forbidden: auth settings can only be changed from localhost." }));
+                    return;
+                }
+                const body = await readJsonBody();
+                const prev = bridgeAuth.getPublicStatus({ includeToken: true });
+                const auth = bridgeAuth.updateConfig({
+                    enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+                    trustLocalhost: typeof body.trustLocalhost === "boolean" ? body.trustLocalhost : undefined,
+                    token: typeof body.token === "string" ? body.token : undefined,
+                    regenerate: body.regenerate === true
+                });
+                if (!auth.ok) {
+                    res.writeHead(400, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+                    res.end(JSON.stringify({ ok: false, error: auth.error }));
+                    return;
+                }
+                const tokenRotated = auth.token !== prev.token;
+                const authStateChanged = prev.enabled !== auth.enabled || prev.trustLocalhost !== auth.trustLocalhost;
+                if (auth.enabled && (authStateChanged || tokenRotated)) {
+                    disconnectUnauthorizedClients({ tokenRotated, authStateChanged });
+                }
+                broadcastAuthConfig();
+                addLog(`Bridge LAN Auth ${auth.enabled ? "ENABLED" : "DISABLED"}${tokenRotated ? " (new token generated)" : ""}.`);
+                res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+                res.end(JSON.stringify({ ok: true, auth }));
+                return;
+            }
+            res.writeHead(405, { "Content-Type": "application/json; charset=utf-8" });
+            res.end(JSON.stringify({ ok: false, error: "Method Not Allowed" }));
+            return;
+        }
+
+        // Exchange LAN token (#token= / modal) for an HttpOnly SameSite=Strict cookie
+        if (reqPath === "/api/auth/session") {
+            if (req.method !== "POST") {
+                res.writeHead(405, { "Content-Type": "application/json; charset=utf-8" });
+                res.end(JSON.stringify({ ok: false, error: "Method Not Allowed" }));
+                return;
+            }
+            if (!bridgeAuth.isLocalOrLanRequest(req)) {
+                res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+                res.end(JSON.stringify({ ok: false, error: "Forbidden" }));
+                return;
+            }
+            const body = await readJsonBody();
+            if (body?.clear === true) {
+                res.writeHead(200, {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "Cache-Control": "no-store",
+                    "Set-Cookie": buildSessionCookieHeader("", { clear: true })
+                });
+                res.end(JSON.stringify({ ok: true }));
+                return;
+            }
+            const candidate = String(body?.token || extractTokenFromRequest(req) || "").trim();
+            const authCfg = bridgeAuth.getPublicStatus();
+            if (authCfg.enabled && !bridgeAuth.verifyToken(candidate)) {
+                res.writeHead(401, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+                res.end(JSON.stringify({ ok: false, error: "Invalid bridge access token." }));
+                return;
+            }
+            const headers = {
+                "Content-Type": "application/json; charset=utf-8",
+                "Cache-Control": "no-store"
+            };
+            if (candidate) {
+                headers["Set-Cookie"] = buildSessionCookieHeader(candidate);
+            }
+            res.writeHead(200, headers);
+            res.end(JSON.stringify({ ok: true }));
+            return;
+        }
+
+        // Bridge Health & Soak Telemetry API (LAN + auth guarded)
         if (reqPath === "/api/health") {
             if (req.method !== "GET") {
                 res.writeHead(405, { "Content-Type": "application/json; charset=utf-8" });
                 res.end(JSON.stringify({ ok: false, error: "Method Not Allowed" }));
                 return;
             }
-            if (!isLocalOrLanRequest(req)) {
-                res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
-                res.end(JSON.stringify({ ok: false, error: "Forbidden" }));
+            const auth = bridgeAuth.isAuthorizedRequest(req);
+            if (!auth.ok) {
+                res.writeHead(auth.status, { "Content-Type": "application/json; charset=utf-8" });
+                res.end(JSON.stringify({ ok: false, error: auth.error }));
                 return;
             }
             res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
@@ -353,8 +542,18 @@ const server = http.createServer(async (req, res) => {
             return;
         }
 
-        // Launcher Status API
+        // Launcher Status API (LAN + auth guarded)
         if (reqPath === "/api/status") {
+            const authCheck = bridgeAuth.isAuthorizedRequest(req);
+            if (!authCheck.ok) {
+                res.writeHead(authCheck.status, { "Content-Type": "application/json; charset=utf-8" });
+                res.end(JSON.stringify({ ok: false, error: authCheck.error }));
+                return;
+            }
+            const authInfo = bridgeAuth.getPublicStatus({ includeToken: authCheck.isLocal });
+            const tokenHash = (authInfo.enabled && authCheck.isLocal && authInfo.token)
+                ? `#token=${encodeURIComponent(authInfo.token)}`
+                : "";
             const lanIps = getLanIPv4Addresses();
             const payload = {
                 ok: true,
@@ -362,6 +561,7 @@ const server = http.createServer(async (req, res) => {
                 host: HOST,
                 port: PORT,
                 lanEnabled: HOST === "0.0.0.0",
+                auth: authInfo,
                 uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
                 clients: wss ? wss.clients.size : 0,
                 atem: getAtemStatusSummary(),
@@ -377,9 +577,9 @@ const server = http.createServer(async (req, res) => {
                     lan: lanIps.map(item => ({
                         iface: item.iface,
                         ip: item.address,
-                        studio: `http://${item.address}:${PORT}/`,
-                        remote: `http://${item.address}:${PORT}/remote.html`,
-                        gfx: `http://${item.address}:${PORT}/gfx`
+                        studio: `http://${item.address}:${PORT}/${tokenHash}`,
+                        remote: `http://${item.address}:${PORT}/remote.html${tokenHash}`,
+                        gfx: `http://${item.address}:${PORT}/gfx${tokenHash}`
                     }))
                 },
                 logs: serviceLogs.slice(-30)
@@ -388,22 +588,6 @@ const server = http.createServer(async (req, res) => {
             res.end(JSON.stringify(payload));
             return;
         }
-
-        const isLocalRequest = () => {
-            const remoteAddr = req.socket?.remoteAddress || "";
-            return ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(remoteAddr);
-        };
-
-        const readJsonBody = () => new Promise((resolve) => {
-            let body = "";
-            req.on("data", chunk => {
-                if (body.length < 16384) body += chunk.toString("utf8");
-            });
-            req.on("end", () => {
-                try { resolve(body ? JSON.parse(body) : {}); } catch { resolve({}); }
-            });
-            req.on("error", () => resolve({}));
-        });
 
         // Clean Shutdown API (Restricted strictly to localhost callers!)
         if (reqPath === "/api/shutdown" && req.method === "POST") {
@@ -459,6 +643,7 @@ const server = http.createServer(async (req, res) => {
                 busMappingStore.clear();
                 ssBatchInFlight.clear();
                 ssBatchPending.clear();
+                pendingClipUploads.clear();
                 attachRawBusMappingInterceptor();
                 await hardwareAtem.connect(ip);
                 res.writeHead(200, { "Content-Type": "application/json" });
@@ -483,6 +668,7 @@ const server = http.createServer(async (req, res) => {
             busMappingStore.clear();
             ssBatchInFlight.clear();
             ssBatchPending.clear();
+            pendingClipUploads.clear();
             addLog("Disconnected from ATEM hardware.");
             broadcast({ type: "status", connected: false, ip: currentIp, product: "" });
             emitFeedbackUpdate({ statusChanged: true });
@@ -494,8 +680,12 @@ const server = http.createServer(async (req, res) => {
         const relPath = reqPath === "/" ? "ATEM-PROG.html" : reqPath === "/gfx" ? "gfx-output.html" : reqPath.replace(/^\/+/, "");
         const resolved = path.resolve(APP_ROOT, relPath);
 
-        // Strictly prevent escaping APP_ROOT or serving bridge/node_modules
-        if (!resolved.startsWith(APP_ROOT + path.sep) || resolved.includes(`${path.sep}bridge${path.sep}`)) {
+        // Strictly prevent escaping APP_ROOT or serving bridge/node_modules (case-insensitive on Win/macOS)
+        const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
+        const normResolved = caseInsensitive ? resolved.toLowerCase() : resolved;
+        const normRoot = caseInsensitive ? (APP_ROOT + path.sep).toLowerCase() : (APP_ROOT + path.sep);
+        const normBridgeDir = caseInsensitive ? path.join(APP_ROOT, "bridge").toLowerCase() : path.join(APP_ROOT, "bridge");
+        if (!normResolved.startsWith(normRoot) || normResolved === normBridgeDir || normResolved.includes(`${path.sep}bridge${path.sep}`)) {
             res.writeHead(403);
             res.end("Forbidden");
             return;
@@ -515,21 +705,32 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(400);
         res.end("Bad Request");
     }
-});
+}
+
+const server = http.createServer(handleHttpRequest);
 
 wss = new WebSocketServer({
     server,
     verifyClient: ({ req }, done) => {
         const origin = req.headers?.origin;
-        const ok = isAllowedWsOrigin(origin, req.headers?.host);
-        if (!ok) {
+        const isLocal = bridgeAuth.isLocalRequest(req);
+        const okOrigin = isAllowedWsOrigin(origin, req.headers?.host, isLocal);
+        if (!okOrigin) {
             addLog(`Blocked cross-origin WebSocket connection from ${origin}`);
             done(false, 403, "Forbidden Origin");
             return;
         }
+        const auth = bridgeAuth.isAuthorizedRequest(req);
+        if (!auth.ok) {
+            addLog(`Blocked unauthorized WebSocket connection from ${req.socket?.remoteAddress || "unknown"}`);
+            done(false, auth.status, auth.status === 401 ? "Unauthorized" : "Forbidden");
+            return;
+        }
+        req._atemAuth = auth;
         done(true);
     }
 });
+wss.on("error", () => {});
 
 // Intercept raw ATEM 10.2 binary command packets (meSE/meSS/auSE/auSS) before
 // atem-connection strips unknown packets, preserving Bus Follow rules locally.
@@ -608,6 +809,7 @@ hardwareAtem.on("disconnected", () => {
     busMappingStore.clear();
     ssBatchInFlight.clear();
     ssBatchPending.clear();
+    pendingClipUploads.clear();
     console.log("[ATEM Bridge] Disconnected from ATEM.");
     broadcast({ type: "status", connected: false, ip: currentIp, product: "" });
     emitFeedbackUpdate({ statusChanged: true });
@@ -647,7 +849,20 @@ hardwareAtem.on("levelChanged", (lvl) => {
         pendingAudioLevels.master = entry;
     } else if (lvl.type === "source") {
         // NOTE: atem-connection lvl.source is BigInt — always convert to String before JSON
-        pendingAudioLevels.channels[String(lvl.index)] = entry;
+        const chIdStr = String(lvl.index);
+        const srcIdStr = lvl.source !== undefined && lvl.source !== null ? String(lvl.source) : "";
+        let chKey = chIdStr;
+        if (srcIdStr) {
+            const flSources = hardwareAtem.state?.fairlight?.inputs?.[chIdStr]?.sources;
+            if (flSources) {
+                const srcKeys = Object.entries(flSources).filter(([, v]) => !!v).map(([k]) => String(k));
+                const idx = srcKeys.indexOf(srcIdStr);
+                if (srcKeys.length > 1 && idx > 0) {
+                    chKey = `${chIdStr}:${srcIdStr}`;
+                }
+            }
+        }
+        pendingAudioLevels.channels[chKey] = entry;
     }
     if (!audioLevelFlushTimer) {
         audioLevelFlushTimer = setTimeout(() => {
@@ -696,9 +911,47 @@ function executeAtemCommandWithDefaults(ws, msg, ctx = {}) {
     });
 }
 
+const ADMIN_WS_CMDS = new Set(["connect", "disconnect", "discover", "addOscTarget", "removeOscTarget", "setAuthConfig"]);
+
 async function handleCommand(ws, msg) {
     const cmd = msg?.cmd;
     if (!cmd) return;
+
+    if (cmd === "getAuthConfig") {
+        ws.send(JSON.stringify({ type: "authConfig", auth: bridgeAuth.getPublicStatus({ includeToken: !!ws._isLocal }) }));
+        return;
+    }
+
+    if (cmd === "setAuthConfig") {
+        if (!ws._isLocal) {
+            ws.send(JSON.stringify({ type: "error", message: "Forbidden: bridge auth settings can only be changed from localhost." }));
+            return;
+        }
+        const prev = bridgeAuth.getPublicStatus({ includeToken: true });
+        const next = bridgeAuth.updateConfig({
+            enabled: typeof msg.enabled === "boolean" ? msg.enabled : undefined,
+            trustLocalhost: typeof msg.trustLocalhost === "boolean" ? msg.trustLocalhost : undefined,
+            token: typeof msg.token === "string" ? msg.token : undefined,
+            regenerate: msg.regenerate === true
+        });
+        if (!next.ok) {
+            ws.send(JSON.stringify({ type: "error", message: next.error }));
+            return;
+        }
+        const tokenRotated = next.token !== prev.token;
+        const authStateChanged = prev.enabled !== next.enabled || prev.trustLocalhost !== next.trustLocalhost;
+        if (next.enabled && (authStateChanged || tokenRotated)) {
+            disconnectUnauthorizedClients({ tokenRotated, authStateChanged });
+        }
+        broadcastAuthConfig();
+        addLog(`Bridge LAN Auth ${next.enabled ? "ENABLED" : "DISABLED"}${tokenRotated ? " (new token generated)" : ""}.`);
+        return;
+    }
+
+    if (ADMIN_WS_CMDS.has(cmd) && !ws._isLocal && !ws._authenticated) {
+        ws.send(JSON.stringify({ type: "error", message: "Forbidden: bridge admin commands require localhost or an authenticated session." }));
+        return;
+    }
 
     // Identify full Studio tabs vs read-only remote.html / gfx-output.html viewers
     if (["publishStudioState", "getOscTargets", "addOscTarget", "removeOscTarget", "syncOscFeedbackNow", "actionResult", "pullConfig", "pushConfig"].includes(cmd)) {
@@ -789,6 +1042,7 @@ async function handleCommand(ws, msg) {
             busMappingStore.clear();
             ssBatchInFlight.clear();
             ssBatchPending.clear();
+            pendingClipUploads.clear();
             attachRawBusMappingInterceptor();
             await hardwareAtem.connect(ip);
         } catch (err) {
@@ -803,6 +1057,7 @@ async function handleCommand(ws, msg) {
         busMappingStore.clear();
         ssBatchInFlight.clear();
         ssBatchPending.clear();
+        pendingClipUploads.clear();
         broadcast({ type: "status", connected: false, ip: currentIp, product: "" });
         return;
     }
@@ -810,14 +1065,29 @@ async function handleCommand(ws, msg) {
     return executeAtemCommandWithDefaults(ws, msg);
 }
 
-wss.on("connection", (ws) => {
+wss.on("connection", (ws, req) => {
     soakMetrics.wsConnectionsTotal++;
+    const authMeta = req?._atemAuth || { isLocal: isLocalAddress(req?.socket?.remoteAddress || ""), authenticated: false };
+    ws._isLocal = !!authMeta.isLocal;
+    ws._authenticated = !!authMeta.authenticated;
+    ws.on("error", (err) => {
+        addLog(`WebSocket client error: ${err?.message || err}`);
+    });
+    ws.on("close", () => {
+        for (const [k, v] of pendingClipUploads.entries()) {
+            if (v?.ownerWs === ws) pendingClipUploads.delete(k);
+        }
+    });
     ws.send(JSON.stringify({
         type: "status",
         bridgeReady: true,
         connected: isConnected,
         ip: currentIp || "",
         product: isConnected ? (hardwareAtem.state?.info?.productIdentifier || "ATEM Switcher") : ""
+    }));
+    ws.send(JSON.stringify({
+        type: "authConfig",
+        auth: bridgeAuth.getPublicStatus({ includeToken: ws._isLocal })
     }));
     if (isConnected) {
         ws.send(JSON.stringify({ type: "state", snapshot: buildCompactHardwareSnapshot() }));
@@ -832,9 +1102,16 @@ wss.on("connection", (ws) => {
 
     ws.on("message", (raw) => {
         try {
-            handleCommand(ws, JSON.parse(raw.toString()));
+            const parsed = JSON.parse(raw.toString());
+            Promise.resolve(handleCommand(ws, parsed)).catch((err) => {
+                try {
+                    if (ws.readyState === 1) ws.send(JSON.stringify({ type: "error", message: String(err?.message || err) }));
+                } catch {}
+            });
         } catch (err) {
-            ws.send(JSON.stringify({ type: "error", message: `Invalid JSON: ${err.message}` }));
+            try {
+                if (ws.readyState === 1) ws.send(JSON.stringify({ type: "error", message: `Invalid JSON: ${err.message}` }));
+            } catch {}
         }
     });
 });
@@ -860,6 +1137,16 @@ if (require.main === module) {
     if (oscPort > 0) {
         startOptionalOscUdpServer({
             port: oscPort,
+            host: HOST,
+            allowHosts: oscAllowHosts,
+            shouldAccept: (rinfo) => {
+                const authCfg = bridgeAuth.getPublicStatus();
+                return isOscSourceAllowed(rinfo?.address, {
+                    allowHosts: oscAllowHosts,
+                    authEnabled: authCfg.enabled,
+                    trustLocalhost: authCfg.trustLocalhost
+                });
+            },
             onOscMessage: (m) => broadcastToStudioClients({ type: "oscAction", address: m.address, args: m.args }),
             addLog
         });
@@ -874,6 +1161,13 @@ module.exports = {
     parseOscMessages,
     handleCompanionApiRequest,
     createOscFeedbackSender,
+    isOscSourceAllowed,
+    isAllowedWsOrigin,
+    isAllowedHttpMutationRequest,
+    handleHttpRequest,
+    MAX_OSC_TARGETS,
+    MIN_TOKEN_LENGTH,
+    createBridgeAuth,
     encodeOscPacket,
     buildFeedbackVariables,
     buildOscFeedbackMap,

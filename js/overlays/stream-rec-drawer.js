@@ -12,7 +12,7 @@ export function renderStreamRecDrawer(ctx) {
     const capModel = typeof supportsStreamingRecording === "function" && supportsStreamingRecording();
     const capLive = st._hardwareSupported === true || rec._hardwareSupported === true;
     const hasBuiltin = capModel || capLive;
-    const isoAllowed = (typeof supportsISORecording === "function" && supportsISORecording()) || typeof rec.recordAllInputs === "boolean";
+    const isoAllowed = (typeof supportsISORecording === "function" && supportsISORecording()) || rec._isoHardwareSupported === true;
     const stOn = st.status === "streaming" || st.status === "connecting";
     const recOn = rec.status === "recording";
     const platforms = Object.keys(SwitcherEngine.STREAM_PLATFORM_PRESETS || { YouTube: "", Twitch: "", Custom: "" });

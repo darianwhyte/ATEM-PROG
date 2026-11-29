@@ -196,4 +196,5 @@ export function renderCaptureDrawer(ctx) {
         const res = LiveVideoManager.snapFrameToMediaPool();
         AppUI.toast(res.ok ? `Saved "${res.name}" to Media Pool.` : (res.error || "Capture failed."), res.ok ? "ok" : "err");
     });
+    if (typeof enhanceRangeInputs === "function") enhanceRangeInputs(root);
 }

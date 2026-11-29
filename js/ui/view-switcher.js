@@ -223,7 +223,9 @@ const ViewSwitcher = (() => {
     }
 
     function getMacroBank() {
-        return macroBank;
+        const activeLayout = getActiveLayout();
+        const bank = activeLayout?.panelState?.macros?.macroBank;
+        return Number.isInteger(bank) ? bank : macroBank;
     }
 
     function selectFilterPageByNumber(num1To9) {
@@ -459,11 +461,11 @@ const ViewSwitcher = (() => {
         const profile = getProfile() || {};
         const meList = getAvailableMEWorkspaces();
         const meWs = getActiveMEWorkspace();
-        const activeLayout = getActiveLayout();
         const proMode = typeof AppUI !== "undefined" && typeof AppUI.isProMode === "function" ? AppUI.isProMode() : true;
         if (!proMode && switcherTabMode === "custom") {
             switcherTabMode = "me";
         }
+        const activeLayout = getActiveLayout();
         const { isShowMode, isGridLocked, isLayoutLocked } = getEffectiveLocks(activeLayout);
         const hasSS = (profile.superSource || 0) > 0;
         const hasSR = typeof isStreamingRecordingAvailable === "function" && isStreamingRecordingAvailable(profile);
@@ -1141,13 +1143,12 @@ const ViewSwitcher = (() => {
         container.querySelectorAll("[data-sw-macro-bank]").forEach(sel => {
             sel.addEventListener("change", (e) => {
                 const bank = Number(e.target.value) || 0;
+                macroBank = bank;
                 const blkKey = sel.dataset.swMacroBank;
                 if (blkKey) {
                     activeLayout.panelState ??= {};
                     activeLayout.panelState[blkKey] = { ...(activeLayout.panelState[blkKey] || {}), macroBank: bank };
                     saveActiveLayout();
-                } else {
-                    macroBank = bank;
                 }
                 render(container);
             });

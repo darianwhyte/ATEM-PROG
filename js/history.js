@@ -139,6 +139,7 @@ const HistoryManager = (() => {
             cueStack: state.cueStack || null,
             audio: state.audio ? {
                 system: state.audio.system || "fairlight",
+                _profileName: state.audio._profileName || state.deviceProfile,
                 master: {
                     gainDb: Number(state.audio.master?.gainDb) || 0,
                     followFadeToBlack: !!state.audio.master?.followFadeToBlack
@@ -375,7 +376,8 @@ const HistoryManager = (() => {
                     },
                     channels,
                     metersActive: !!state.audio?.metersActive,
-                    _hardwareSynced: !!state.audio?._hardwareSynced
+                    _hardwareSynced: !!state.audio?._hardwareSynced,
+                    _profileName: a._profileName || state.deviceProfile
                 };
             } else {
                 state.audio = defAud;

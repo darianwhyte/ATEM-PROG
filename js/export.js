@@ -1,12 +1,15 @@
-async function compileXml(projectName = "atem_prog_setup", options = {
-    mixEffects: true,
-    superSource: true,
-    downstreamKeyers: true,
-    inputLabels: true,
-    mediaPool: true,
-    outputs: true,
-    macros: true,
-}) {
+async function compileXml(projectName = "atem_prog_setup", options = undefined) {
+    if (!options || typeof options !== "object" || Object.keys(options).length === 0) {
+        options = {
+            mixEffects: true,
+            superSource: true,
+            downstreamKeyers: true,
+            inputLabels: true,
+            mediaPool: true,
+            outputs: true,
+            macros: true,
+        };
+    }
     const profile = getProfile();
     const esc = AtemXml.escapeAttr;
     const toNum = AtemXml.sourceIdToAtemNumeric;
@@ -337,10 +340,10 @@ async function compileXml(projectName = "atem_prog_setup", options = {
     return xml;
 }
 
-async function exportAtemPackage(projectName = "atem_prog_setup", options = {}) {
+async function exportAtemPackage(projectName = "atem_prog_setup", options = undefined) {
     const safeName = String(projectName || "atem_prog_setup").replace(/[^a-zA-Z0-9_\-]/g, "_") || "atem_prog_setup";
     const xmlStr = await compileXml(safeName, options);
-    const includeMedia = options.mediaPool !== false && Array.isArray(state.media) && state.media.some(m => m?.url);
+    const includeMedia = options?.mediaPool !== false && Array.isArray(state.media) && state.media.some(m => m?.url);
 
     if (includeMedia && typeof JSZip !== "undefined") {
         const zip = new JSZip();

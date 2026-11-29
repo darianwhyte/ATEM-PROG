@@ -128,7 +128,7 @@ export function compositeTransition(targetCanvas, pgmCanvas, pvwCanvas, progress
             const effAlias = { PushUp: "PushTop", PushDown: "PushBottom", RevealRight: "SwooshRight" };
             const effect = effAlias[rawEff] || rawEff;
             const rev = !!params?.dveReverse;
-            const prog = rev ? (1 - p) : p;
+            const prog = p;
 
             if (effect.startsWith("Push")) {
                 let dx = 1, dy = 0;
@@ -138,20 +138,33 @@ export function compositeTransition(targetCanvas, pgmCanvas, pvwCanvas, progress
                 if (effect.includes("Top")) dy = -1;
                 else if (effect.includes("Bottom")) dy = 1;
                 else dy = 0;
+                if (rev) { dx = -dx; dy = -dy; }
                 const ox = Math.round(w * prog * dx);
                 const oy = Math.round(h * prog * dy);
                 ctx.drawImage(pgmCanvas, ox, oy, w, h);
                 ctx.drawImage(pvwCanvas, ox - dx * w, oy - dy * h, w, h);
             } else if (effect.startsWith("Squeeze")) {
-                const remW = Math.max(0.001, effect.includes("Left") || effect.includes("Right") || effect.includes("Corner") || /Top|Bottom/.test(effect) ? w * (1 - prog) : w);
-                const remH = Math.max(0.001, /Top|Bottom/.test(effect) && !(effect === "SqueezeLeft" || effect === "SqueezeRight") ? h * (1 - prog) : h);
-                const sx = effect.includes("Right") ? (w - remW) : 0;
-                const sy = effect.includes("Bottom") ? (h - remH) : 0;
-                ctx.drawImage(pvwCanvas, 0, 0, w, h);
-                if (prog < 1) ctx.drawImage(pgmCanvas, sx, sy, remW, remH);
+                const shrinksW = effect.includes("Left") || effect.includes("Right");
+                const shrinksH = effect.includes("Top") || effect.includes("Bottom");
+                if (rev) {
+                    const growW = Math.max(0.001, shrinksW ? w * prog : w);
+                    const growH = Math.max(0.001, shrinksH ? h * prog : h);
+                    const sx = effect.includes("Right") ? (w - growW) : 0;
+                    const sy = effect.includes("Bottom") ? (h - growH) : 0;
+                    ctx.drawImage(pgmCanvas, 0, 0, w, h);
+                    if (prog > 0) ctx.drawImage(pvwCanvas, sx, sy, growW, growH);
+                } else {
+                    const remW = Math.max(0.001, shrinksW ? w * (1 - prog) : w);
+                    const remH = Math.max(0.001, shrinksH ? h * (1 - prog) : h);
+                    const sx = effect.includes("Right") ? (w - remW) : 0;
+                    const sy = effect.includes("Bottom") ? (h - remH) : 0;
+                    ctx.drawImage(pvwCanvas, 0, 0, w, h);
+                    if (prog < 1) ctx.drawImage(pgmCanvas, sx, sy, remW, remH);
+                }
             } else if (effect.startsWith("Spin") || effect === "GraphicCWSpin" || effect === "GraphicCCWSpin") {
                 ctx.drawImage(pgmCanvas, 0, 0, w, h);
-                const dir = effect.includes("CCW") ? -1 : 1;
+                const baseDir = effect.includes("CCW") ? -1 : 1;
+                const dir = rev ? -baseDir : baseDir;
                 ctx.save();
                 ctx.translate(w / 2, h / 2);
                 ctx.rotate(dir * (1 - prog) * Math.PI * 2);
@@ -160,12 +173,13 @@ export function compositeTransition(targetCanvas, pgmCanvas, pvwCanvas, progress
                 ctx.restore();
             } else {
                 // Swoosh & Graphic wipes: slide incoming frame across outgoing frame
-                let dx = 1, dy = 0;
+                let dx = 0, dy = 0;
                 if (effect.includes("Left")) dx = -1;
                 else if (effect.includes("Right")) dx = 1;
-                else dx = 0;
                 if (effect.includes("Top")) dy = -1;
                 else if (effect.includes("Bottom")) dy = 1;
+                if (dx === 0 && dy === 0) dx = 1;
+                if (rev) { dx = -dx; dy = -dy; }
                 const ox = Math.round(w * (1 - prog) * dx);
                 const oy = Math.round(h * (1 - prog) * dy);
                 ctx.drawImage(pgmCanvas, 0, 0, w, h);

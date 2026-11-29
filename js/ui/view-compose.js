@@ -90,6 +90,55 @@ function getEditCropHost(liveWs, layer, isSS) {
     return layer.dveId !== null && Array.isArray(pool) ? (pool.find(d => d.id === layer.dveId || d.assignedTo === layer.id) || null) : null;
 }
 
+function syncDraftDveForLayer(liveWs, layer, needDve) {
+    const draft = ensureDraftForWs(liveWs);
+    if (!draft || !layer) return false;
+    draft.dves ??= [];
+    const curIdx = draft.dves.findIndex(d => d && (d.id === layer.dveId || d.assignedTo === layer.id));
+    if (needDve) {
+        if (curIdx >= 0) {
+            draft.dves[curIdx].assignedTo = layer.id;
+            layer.dveId = draft.dves[curIdx].id;
+            return true;
+        }
+        const free = draft.dves.find(d => d && (d.assignedTo === null || d.assignedTo === undefined));
+        if (!free) return false;
+        free.assignedTo = layer.id;
+        layer.dveId = free.id;
+        return true;
+    }
+    if (curIdx >= 0) {
+        draft.dves[curIdx].assignedTo = null;
+    }
+    layer.dveId = null;
+    return true;
+}
+
+function changeDraftKeyType(liveWs, layer, nextType) {
+    if (!layer) return false;
+    const prevType = layer.keyType;
+    const needDve = nextType === "dve" || !!layer.flyingKey;
+    if (!syncDraftDveForLayer(liveWs, layer, needDve)) {
+        layer.keyType = prevType;
+        return false;
+    }
+    layer.keyType = nextType;
+    return true;
+}
+
+function changeDraftFlyingKey(liveWs, layer, enabled) {
+    if (!layer) return false;
+    const prevFly = !!layer.flyingKey;
+    const nextFly = layer.keyType === "dve" ? true : !!enabled;
+    const needDve = layer.keyType === "dve" || nextFly;
+    if (!syncDraftDveForLayer(liveWs, layer, needDve)) {
+        layer.flyingKey = prevFly;
+        return false;
+    }
+    layer.flyingKey = nextFly;
+    return true;
+}
+
 function getAvailableWorkspaces() {
     const ss = state.workspaces.filter(w => w.type === "superSource" && isWorkspaceAvailable(w));
     const mes = state.workspaces.filter(w => w.type === "me" && isWorkspaceAvailable(w));
@@ -177,7 +226,7 @@ function renderCanvas() {
             includeDSK: liveWs.resourceId === 0,
             forceShowUskIndex,
             forceShowDskIndex,
-            ...(draft ? { overrideWsData: draft.data, overrideDsks: draft.dsks } : {})
+            ...(draft ? { overrideWsData: draft.data, overrideDsks: draft.dsks, overrideDves: draft.dves } : {})
         });
     }
 }
@@ -195,6 +244,8 @@ const composeCtx = {
     getEditWs,
     getEditDSK,
     getEditCropHost,
+    changeDraftKeyType,
+    changeDraftFlyingKey,
     getCurrentLayerObj,
     isUskVisibleOnStage,
     isDskVisibleOnStage,
@@ -218,31 +269,103 @@ function commitDraftToLive(liveWs, { animate = false } = {}) {
         return;
     }
 
-    // Commit M/E USKs and DSKs cleanly through SwitcherEngine
+    // Commit M/E background, Next Transition, USKs and DSKs cleanly through SwitcherEngine
+    if (draft.data.source !== undefined && draft.data.source !== liveWs.data.source) {
+        SwitcherEngine.setMEProgram(liveWs.resourceId, draft.data.source || "");
+    }
+    if (draft.data.previewSource !== undefined && draft.data.previewSource !== liveWs.data.previewSource) {
+        SwitcherEngine.setMEPreview(liveWs.resourceId, draft.data.previewSource || "");
+    }
+    if (draft.data.nextTransition) {
+        const curNt = liveWs.data.nextTransition || { bkgd: true, usk: [] };
+        const tgtNt = draft.data.nextTransition;
+        if (!!tgtNt.bkgd !== !!curNt.bkgd) SwitcherEngine.toggleNextTransitionBkgd(liveWs.resourceId);
+        (tgtNt.usk || []).forEach((flag, ui) => {
+            if (!!flag !== !!curNt.usk?.[ui]) SwitcherEngine.toggleNextTransitionKey(liveWs.resourceId, ui);
+        });
+    }
+
     if (Array.isArray(draft.data?.usk)) {
         draft.data.usk.forEach((u, idx) => {
-            if (!liveWs.data.usk?.[idx]) return;
+            const liveLayer = liveWs.data.usk?.[idx];
+            if (!liveLayer) return;
+            SwitcherEngine.changeLayerKeyType(liveWs, idx, u.keyType || "luma");
+            SwitcherEngine.changeLayerFlyingKey(liveWs, idx, !!u.flyingKey);
             SwitcherEngine.setLayerSource(liveWs, idx, u.source || "", "usk");
             SwitcherEngine.setLayerEnabled(liveWs, idx, !!u.enabled, "usk", true);
             SwitcherEngine.setLayerPosition(liveWs, idx, u.x ?? 0, u.y ?? 0, "usk");
             SwitcherEngine.setLayerSize(liveWs, idx, u.size ?? 0.5, "usk");
-            const draftDve = u.dveId !== null ? draft.dves?.find(d => d.id === u.dveId) : null;
+            if (u.flyRate !== undefined) SwitcherEngine.setUSKFlyRate(liveWs, idx, u.flyRate);
+
+            const ks = u.keySettings || {};
+            if (ks.luma) {
+                SwitcherEngine.setLumaSetting(liveWs, idx, "clip", ks.luma.clip ?? 50);
+                SwitcherEngine.setLumaSetting(liveWs, idx, "gain", ks.luma.gain ?? 50);
+                SwitcherEngine.setLumaSetting(liveWs, idx, "invert", !!ks.luma.invert);
+            }
+            if (ks.linear) {
+                SwitcherEngine.setLinearSetting(liveWs, idx, "keySource", ks.linear.keySource || "");
+                SwitcherEngine.setLinearSetting(liveWs, idx, "premultiplied", !!ks.linear.premultiplied);
+                SwitcherEngine.setLinearSetting(liveWs, idx, "clip", ks.linear.clip ?? 50);
+                SwitcherEngine.setLinearSetting(liveWs, idx, "gain", ks.linear.gain ?? 50);
+            }
+            if (ks.chroma) {
+                SwitcherEngine.setChromaSetting(liveWs, idx, "sampleColor", ks.chroma.sampleColor || "#00ff00");
+                SwitcherEngine.setChromaSetting(liveWs, idx, "spill", ks.chroma.spill ?? 50);
+                SwitcherEngine.setChromaSetting(liveWs, idx, "correction", ks.chroma.correction ?? 50);
+            }
+            if (ks.pattern) {
+                SwitcherEngine.setPatternSetting(liveWs, idx, "pattern", ks.pattern.pattern || "circle");
+                SwitcherEngine.setPatternSetting(liveWs, idx, "size", ks.pattern.size ?? 50);
+                SwitcherEngine.setPatternSetting(liveWs, idx, "softness", ks.pattern.softness ?? 0);
+            }
+
+            SwitcherEngine.setLayerMaskEnabled(liveWs, idx, !!u.maskEnabled, "usk");
+            liveLayer.maskLinked = false;
+            ["left", "right", "top", "bottom"].forEach(edge => {
+                const key = `mask${edge[0].toUpperCase()}${edge.slice(1)}`;
+                SwitcherEngine.setLayerMaskEdge(liveWs, idx, edge, u[key] || 0, "usk");
+            });
+            liveLayer.maskLinked = !!u.maskLinked;
+
+            const draftDve = (u.dveId !== null && u.dveId !== undefined)
+                ? draft.dves?.find(d => d.id === u.dveId || d.assignedTo === u.id)
+                : null;
             if (draftDve) {
+                const liveDve = state.resources?.dves?.find(d => d.id === liveLayer.dveId || d.assignedTo === liveLayer.id);
                 SwitcherEngine.setLayerCropEnabled(liveWs, idx, !!draftDve.cropEnabled, "usk");
+                if (liveDve) liveDve.cropLinked = false;
                 ["left", "right", "top", "bottom"].forEach(edge => {
                     const key = `crop${edge[0].toUpperCase()}${edge.slice(1)}`;
                     SwitcherEngine.setLayerCropEdge(liveWs, idx, edge, draftDve[key] || 0, "usk");
                 });
+                if (liveDve) liveDve.cropLinked = !!draftDve.cropLinked;
+                SwitcherEngine.setLayerBorderEnabled(liveWs, idx, !!draftDve.borderEnabled, "usk");
+                SwitcherEngine.setLayerBorderWidth(liveWs, idx, draftDve.borderWidth ?? 2, "usk");
+                SwitcherEngine.setLayerBorderColor(liveWs, idx, draftDve.borderColor || "#ffffff", "usk");
             }
         });
     }
     if (liveWs.resourceId === 0 && Array.isArray(draft.dsks)) {
         draft.dsks.forEach((d, idx) => {
+            const liveDsk = getDSK(idx);
+            if (!liveDsk) return;
             SwitcherEngine.setDSKFill(idx, d.source || "");
             SwitcherEngine.setDSKKey(idx, d.keySource || "");
             SwitcherEngine.setDSKEnabled(idx, !!d.enabled);
             SwitcherEngine.setDSKTie(idx, !!d.tie);
             SwitcherEngine.setDSKRate(idx, d.rate || 25);
+            SwitcherEngine.setDSKPremultiplied(idx, !!d.keySettings?.linear?.premultiplied);
+            SwitcherEngine.setDSKInvert(idx, !!d.keySettings?.luma?.invert);
+            SwitcherEngine.setDSKClip(idx, d.keySettings?.linear?.clip ?? d.keySettings?.luma?.clip ?? 50);
+            SwitcherEngine.setDSKGain(idx, d.keySettings?.linear?.gain ?? d.keySettings?.luma?.gain ?? 50);
+            SwitcherEngine.setDSKMaskEnabled(idx, !!d.maskEnabled);
+            liveDsk.maskLinked = false;
+            ["left", "right", "top", "bottom"].forEach(edge => {
+                const key = `mask${edge[0].toUpperCase()}${edge.slice(1)}`;
+                SwitcherEngine.setDSKMaskEdge(idx, edge, d[key] || 0);
+            });
+            liveDsk.maskLinked = !!d.maskLinked;
         });
     }
     AppUI.toast(`Cut staged ${liveWs.name} to Live`, "ok");
@@ -601,6 +724,18 @@ const ViewCompose = {
     getEditMode: () => composeEditMode,
     setEditMode: setComposeEditMode
 };
+
+const COMPOSE_RESET_REASONS = new Set([
+    "profile", "profileChange", "historyRestore", "storageRestore",
+    "templateApplied", "fullPull", "fullConfig", "xmlImport", "projectReset"
+]);
+if (typeof SwitcherEngine !== "undefined" && typeof SwitcherEngine.subscribe === "function") {
+    SwitcherEngine.subscribe((ev) => {
+        if (COMPOSE_RESET_REASONS.has(ev?.reason)) {
+            stagedDrafts = {};
+        }
+    });
+}
 
 window.ViewCompose = ViewCompose;
 export { ViewCompose };

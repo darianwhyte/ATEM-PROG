@@ -296,7 +296,11 @@ const MacroEngine = (() => {
                 if (usk) usk.keySettings.linear.gain = Math.round(parseInteger(op.gain, 500) / 10);
                 break;
             case "UpstreamKeyerChromaHue":
-                if (usk) usk.keySettings.chroma.correction = Math.round((Number.parseFloat(op.sampleHue) || 180) / 3.6);
+                if (usk) {
+                    const parsedHue = Number.parseFloat(op.sampleHue);
+                    const hueVal = Number.isFinite(parsedHue) ? parsedHue : 180;
+                    usk.keySettings.chroma.correction = Math.round(hueVal / 3.6);
+                }
                 break;
             case "UpstreamKeyerChromaSaturation":
                 if (usk) usk.keySettings.chroma.spill = Math.round(parseInteger(op.sampleSaturation, 500) / 10);

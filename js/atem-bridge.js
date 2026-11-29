@@ -31,6 +31,8 @@ const AtemBridge = (() => {
     const PREFS_KEY = "atem_prog_bridge_v1";
     let ws = null;
     let bridgeUrl = "ws://127.0.0.1:8993";
+    let pendingHashToken = "";
+    let authConfig = { enabled: true, trustLocalhost: true, tokenConfigured: false, token: "" };
     let atemIp = "192.168.1.240";
     let bridgeOpen = false;
     let atemConnected = false;
@@ -124,8 +126,47 @@ const AtemBridge = (() => {
         return "ws://127.0.0.1:8993";
     }
 
+    function consumeHashToken() {
+        try {
+            if (typeof location === "undefined" || !location.hash) return "";
+            const rawHash = location.hash.replace(/^#/, "");
+            const params = new URLSearchParams(rawHash);
+            const hTok = (params.get("token") || "").trim();
+            if (!hTok) return "";
+            params.delete("token");
+            const rem = params.toString();
+            const cleanUrl = location.pathname + (location.search || "") + (rem ? `#${rem}` : "");
+            if (typeof history !== "undefined" && typeof history.replaceState === "function") {
+                history.replaceState(null, "", cleanUrl);
+            }
+            return hTok;
+        } catch {
+            return "";
+        }
+    }
+
+    async function establishSession(token) {
+        if (typeof fetch !== "function" || typeof location === "undefined" || (location.protocol !== "http:" && location.protocol !== "https:")) {
+            return { ok: true };
+        }
+        const clean = String(token || "").trim();
+        try {
+            const resp = await fetch("/api/auth/session", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(clean ? { token: clean } : { clear: true })
+            });
+            const data = await resp.json().catch(() => ({}));
+            return resp.ok ? { ok: true } : { ok: false, error: data?.error || "Invalid bridge access token." };
+        } catch (err) {
+            return { ok: false, error: err?.message || "Failed to authenticate session." };
+        }
+    }
+
     function loadPrefs() {
         bridgeUrl = getDefaultBridgeUrl();
+        pendingHashToken = consumeHashToken();
         try {
             const raw = localStorage.getItem(PREFS_KEY);
             if (!raw) return;
@@ -141,6 +182,38 @@ const AtemBridge = (() => {
         try {
             localStorage.setItem(PREFS_KEY, JSON.stringify({ bridgeUrl, atemIp }));
         } catch {}
+    }
+
+    async function setClientToken(token, { reconnect = true } = {}) {
+        const res = await establishSession(token);
+        if (!res.ok) {
+            emit({ error: res.error });
+            return res;
+        }
+        emit();
+        if (reconnect) {
+            if (ws) {
+                try { ws.close?.(); } catch {}
+                ws = null;
+            }
+            bridgeOpen = false;
+            await ensureSocket(bridgeUrl);
+        }
+        return { ok: true };
+    }
+
+    function setAuthConfig(cfg = {}) {
+        if (!bridgeOpen) {
+            emit({ error: "Connect to the local bridge first." });
+            return false;
+        }
+        return send({
+            cmd: "setAuthConfig",
+            ...(typeof cfg.enabled === "boolean" ? { enabled: cfg.enabled } : {}),
+            ...(typeof cfg.trustLocalhost === "boolean" ? { trustLocalhost: cfg.trustLocalhost } : {}),
+            ...(typeof cfg.token === "string" && cfg.token.trim() ? { token: cfg.token.trim() } : {}),
+            ...(cfg.regenerate === true ? { regenerate: true } : {})
+        });
     }
 
     function emit(extra = {}) {
@@ -164,6 +237,8 @@ const AtemBridge = (() => {
             bridgeUrl,
             atemIp,
             liveSyncEnabled,
+            authConfig: { ...authConfig },
+            hasClientToken: bridgeOpen,
             discoveredDevices: [...discoveredDevices],
             hardwareStills: hardwareStills.map(s => ({ ...s })),
             hardwareClips: hardwareClips.map(c => ({ ...c })),
@@ -286,6 +361,14 @@ const AtemBridge = (() => {
         } else if (msg.type === "oscTargets") {
             oscTargets = Array.isArray(msg.targets) ? msg.targets : [];
             emit();
+        } else if (msg.type === "authConfig" && msg.auth) {
+            authConfig = {
+                enabled: !!msg.auth.enabled,
+                trustLocalhost: msg.auth.trustLocalhost !== false,
+                tokenConfigured: !!msg.auth.tokenConfigured,
+                token: typeof msg.auth.token === "string" ? msg.auth.token : ""
+            };
+            emit();
         } else if (msg.type === "audioLevels") {
             if (typeof AudioMixerEngine !== "undefined" && typeof AudioMixerEngine.applyLiveLevels === "function") {
                 AudioMixerEngine.applyLiveLevels(msg);
@@ -337,27 +420,32 @@ const AtemBridge = (() => {
                 resolve(ok);
             };
 
+            let sock;
             try {
-                ws = new WebSocket(bridgeUrl);
+                sock = new WebSocket(String(bridgeUrl || "ws://127.0.0.1:8993").trim());
+                ws = sock;
             } catch (err) {
                 emit({ error: `Invalid bridge URL: ${err.message}` });
                 return finish(false);
             }
 
-            ws.addEventListener("open", () => {
+            sock.addEventListener("open", () => {
+                if (sock !== ws) { finish(false); return; }
                 bridgeOpen = true;
                 send({ cmd: "getOscTargets" });
                 emit();
                 finish(true);
             });
 
-            ws.addEventListener("message", (ev) => {
+            sock.addEventListener("message", (ev) => {
+                if (sock !== ws) return;
                 try {
                     handleSocketMessage(JSON.parse(ev.data));
                 } catch {}
             });
 
-            ws.addEventListener("close", () => {
+            sock.addEventListener("close", () => {
+                if (sock !== ws) { finish(false); return; }
                 bridgeOpen = false;
                 atemConnected = false;
                 atemProduct = "";
@@ -372,7 +460,7 @@ const AtemBridge = (() => {
                 finish(false);
             });
 
-            ws.addEventListener("error", () => {
+            sock.addEventListener("error", () => {
                 finish(false);
             });
         });
@@ -569,9 +657,14 @@ const AtemBridge = (() => {
         bindEngineOutboundSync(syncOutCtx);
     }
 
-    function init() {
+    async function init() {
         loadPrefs();
         if (typeof location !== "undefined" && (location.protocol === "http:" || location.protocol === "https:")) {
+            if (pendingHashToken) {
+                const tok = pendingHashToken;
+                pendingHashToken = "";
+                await establishSession(tok);
+            }
             ensureSocket(bridgeUrl).then(ok => {
                 if (ok) schedulePublishStudioState();
             }).catch(() => {});
@@ -675,6 +768,8 @@ const AtemBridge = (() => {
         addOscTarget,
         removeOscTarget,
         syncOscFeedbackNow,
+        setAuthConfig,
+        setClientToken,
         sendAudioCommand,
         publishStudioStateNow: schedulePublishStudioState,
         publishGfxState(gfx) {

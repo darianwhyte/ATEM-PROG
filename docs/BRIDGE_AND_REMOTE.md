@@ -10,10 +10,11 @@ Because browsers cannot send raw **UDP 9910** packets or multicast mDNS probes, 
 
 | Module | Responsibility |
 |---|---|
-| `bridge/server.js` | HTTP server (static assets + `/api/status`, `/api/health`, `/api/discover`, `/api/connect`, `/api/disconnect`, `/api/shutdown`), WebSocket hub, `_isStudioClient` routing, 15Hz `audioLevels` coalescer, raw `meSE`/`meSS`/`auSE`/`auSS` packet interceptor, and soak metrics. |
+| `bridge/server.js` | HTTP server (static assets + `/api/status`, `/api/health`, `/api/auth`, `/api/auth/session`, `/api/discover`, `/api/connect`, `/api/disconnect`, `/api/shutdown`), WebSocket hub (strict same-origin + localhost `null`-origin gate + token auth + admin WS command isolation), `_isStudioClient` routing, 15Hz `audioLevels` coalescer, raw `meSE`/`meSS`/`auSE`/`auSS` packet interceptor, and soak metrics. |
+| `bridge/auth.js` | Always-on localhost/RFC-1918 LAN IP checks (`isLocalOrLanRequest`), 12+ character token validation, `HttpOnly; SameSite=Strict` session cookies, and toggleable shared-token authentication (`createBridgeAuth`, ON by default for LAN with localhost auto-trusted). |
 | `bridge/atem-commands.js` | Translates Studio WS commands into `atem-connection` SDK calls (`setProgram`, `setSSBoxesBatch` coalescing, `setAudioChannel`/`setAudioMaster`, `pushConfig`, `pullConfig`, `captureStill`, Still/Clip uploads). |
 | `bridge/snapshot.js` | Builds compact hardware snapshots (`mixEffects`, `superSources`, `busFollowRules`, `streaming`, `recording`, Fairlight/Classic `audio`, macros, stills/clips) plus BMP & binary macro parsers. |
-| `bridge/osc-api.js` | Implements `/api/state`, `/api/variables`, `/api/events` (SSE), `/api/osc`, `/api/osc/targets`, `/api/gfx/data`, correlated `/api/action`, inbound UDP OSC listener (`ATEM_OSC_PORT`), and `createOscFeedbackSender()`. |
+| `bridge/osc-api.js` | Implements `/api/state`, `/api/variables`, `/api/events` (SSE), `/api/osc`, `/api/osc/targets` (LAN-only, max 16 targets), `/api/gfx/data`, correlated `/api/action`, inbound UDP OSC listener (`ATEM_OSC_PORT`), and `createOscFeedbackSender()`. |
 | `bridge/feedback.js` | Zero-dependency OSC 1.0 binary packet encoder (`encodeOscPacket`), Companion flat variable mapper (`buildFeedbackVariables`), canonical OSC address map (`buildOscFeedbackMap`), `diffMaps`, and `findRemovedKeys`. |
 | `bridge/discovery.js` | Raw UDP `224.0.0.251:5353` mDNS scanner for `_blackmagic._tcp.local` ATEM switchers. |
 | `bridge/bus-mapping.js` | Parses ATEM 10.2 Bus Follow and substitution packets. |
@@ -22,7 +23,7 @@ Because browsers cannot send raw **UDP 9910** packets or multicast mDNS probes, 
 
 ## Two-Way Companion, SSE & OSC API
 
-All write, subscription, and health endpoints enforce private/LAN IP callers (`isLocalOrLanRequest`):
+All API routes, WebSocket connections, and outbound OSC targets enforce private/LAN IP boundaries (`isLocalOrLanRequest`) by default, and outbound OSC targets are capped at 16 localhost/RFC-1918 addresses. Hardware/admin actions (`connect`, `disconnect`, `discover`, `addOscTarget`, `removeOscTarget`, `/api/auth` writes) require localhost or an authenticated session.
 
 | Endpoint | Purpose |
 |---|---|
@@ -30,10 +31,22 @@ All write, subscription, and health endpoints enforce private/LAN IP callers (`i
 | `GET /api/variables` | Flat Companion-ready dictionary (`atem_connected`, `me1_pgm`, `tally_input1`, `dsk1_onair`, `gfx_*`, `cuestack_*`, `audio_*`). |
 | `GET /api/events` | Server-Sent Events (`text/event-stream`): emits initial `event: snapshot`, incremental `event: diff` (changed keys + `removed` deleted keys), `event: status`, and 20s `: keepalive` heartbeats. |
 | `GET /api/osc` | Machine-readable list of HTTP/SSE endpoints, active `oscTargets`, and all supported `/atem/*` OSC paths. |
-| `GET/POST/DELETE /api/osc/targets` | Register, inspect, or remove outbound UDP OSC feedback targets (`{ host, port, includeTimers }`). Also configurable via `ATEM_OSC_FEEDBACK=host:port` (and inbound listener via `ATEM_OSC_PORT=8994`). |
+| `GET/POST/DELETE /api/osc/targets` | Register, inspect, or remove outbound UDP OSC feedback targets (`{ host, port, includeTimers }`). Targets must be localhost or private LAN IPs. Also configurable via `ATEM_OSC_FEEDBACK=host:port` (and inbound listener via `ATEM_OSC_PORT=8994`). |
 | `POST /api/action` | Accepts canonical `{ type, ... }` actions or `{ osc: "/atem/...", args: [...] }`. Correlates via `reqId` with `_isStudioClient` Studio tabs (`200` on validated success, `400` with reason on rejection, or `{ ok: true, pending: true, forwardedClients: 0 }` when no Studio tab is connected). |
 | `GET/POST /api/gfx/data` | External live JSON data feed pushed straight into GFX templates (`type: "gfxDataPush"`). |
 | `GET /api/health` | Returns bridge version, uptime, active WS/Studio/SSE/OSC client counts, `soakMetrics`, and `rssMb`/`heapUsedMb`. |
+| `GET/POST /api/auth` | Read LAN token auth state (`enabled`, `trustLocalhost`), or toggle/rotate token from localhost (`POST`). |
+| `POST /api/auth/session` | Exchange a valid token (`{ token }`, `Bearer`, or `X-ATEM-Token`) for an `HttpOnly; SameSite=Strict` session cookie (`atem_prog_token`), or pass `{ clear: true }` to clear it. |
+
+### LAN Token Authentication (Enabled by Default, Localhost Auto-Trusted)
+
+LAN token authentication is **ON by default** (with `127.0.0.1`/`::1` auto-trusted for seamless host operation) and can be toggled off/on in the Windows Launcher, Web Launcher (`launcher.html`), or Studio **Bridge Drawer** (`bridge-drawer.js`) — or configured via env vars:
+- `ATEM_BRIDGE_AUTH=0` — disable LAN token authentication (`1` by default).
+- `ATEM_BRIDGE_TOKEN=<secret>` — custom token (minimum 12 characters, no spaces).
+- `ATEM_BRIDGE_AUTH_STRICT=1` — also require token authentication on `127.0.0.1`/`::1`.
+- `ATEM_OSC_ALLOW_HOSTS=192.168.1.50` — optional IP allowlist for inbound UDP OSC packets on `ATEM_OSC_PORT`.
+
+Authenticated LAN callers can supply the token via `Authorization: Bearer <token>`, `X-ATEM-Token: <token>`, or an `HttpOnly` cookie exchanged via `POST /api/auth/session`. Copied `remote.html` / `/gfx` / Studio LAN URLs use a `#token=...` hash fragment (never sent to HTTP logs) which the page exchanges for a session cookie and strips from the address bar.
 
 ---
 

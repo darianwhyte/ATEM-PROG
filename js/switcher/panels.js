@@ -161,7 +161,7 @@ export function renderBusPageControlsHtml(activeLayout, blockKey, { useDropdown 
         ` : `
             <div class="seg">
                 ${pages.map((p, idx) => `
-                    <button class="seg-item ${curFilter === p.id ? "active" : ""}" data-bfilter="${esc(p.id)}" data-bfilter-blk="${blockKey}" title="${idx < 9 ? `Page ${idx + 1} (Shift+${idx + 1} when ⇧# armed)` : p.label}">
+                    <button class="seg-item ${curFilter === p.id ? "active" : ""}" data-bfilter="${esc(p.id)}" data-bfilter-blk="${blockKey}" title="${idx < 9 ? `Page ${idx + 1} (Shift+${idx + 1} when ⇧# armed)` : esc(p.label)}">
                         ${esc(p.label)}${proMode && isPageShortcutArmed && idx < 9 ? ` <span class="muted" style="font-size:9px; opacity:0.7;">⇧${idx + 1}</span>` : ""}
                     </button>
                 `).join("")}

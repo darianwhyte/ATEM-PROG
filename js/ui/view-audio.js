@@ -74,9 +74,9 @@ const ViewAudio = (() => {
                                     </div>
 
                                     <div class="aud-mix-btns">
-                                        <button type="button" class="aud-mix-btn ${mix === "on" ? "is-on" : ""}" data-aud-mix="${esc(ch.key)}:on">ON</button>
-                                        <button type="button" class="aud-mix-btn ${mix === "afv" ? "is-afv" : ""}" data-aud-mix="${esc(ch.key)}:afv">AFV</button>
-                                        <button type="button" class="aud-mix-btn ${mix === "off" ? "is-off" : ""}" data-aud-mix="${esc(ch.key)}:off">OFF</button>
+                                        <button type="button" class="aud-mix-btn ${mix === "on" ? "is-on" : ""}" data-aud-mix-ch="${esc(ch.key)}" data-aud-mix-opt="on">ON</button>
+                                        <button type="button" class="aud-mix-btn ${mix === "afv" ? "is-afv" : ""}" data-aud-mix-ch="${esc(ch.key)}" data-aud-mix-opt="afv">AFV</button>
+                                        <button type="button" class="aud-mix-btn ${mix === "off" ? "is-off" : ""}" data-aud-mix-ch="${esc(ch.key)}" data-aud-mix-opt="off">OFF</button>
                                     </div>
 
                                     <div class="aud-fader-area">
@@ -148,10 +148,9 @@ const ViewAudio = (() => {
         container.querySelector("#inpAudioMasterDb")?.addEventListener("change", (e) => syncMasterReadout(e.target.value));
 
         // Channel controls
-        container.querySelectorAll("[data-aud-mix]").forEach(btn => {
+        container.querySelectorAll("[data-aud-mix-ch]").forEach(btn => {
             btn.addEventListener("click", () => {
-                const [chKey, opt] = btn.dataset.audMix.split(":");
-                AudioMixerEngine.setChannelMixOption(chKey, opt);
+                AudioMixerEngine.setChannelMixOption(btn.dataset.audMixCh, btn.dataset.audMixOpt);
             });
         });
 

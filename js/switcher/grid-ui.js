@@ -301,11 +301,13 @@ export function wireBlockLayoutInteractions(container, ctx) {
             const onUp = () => {
                 window.removeEventListener("pointermove", onMove);
                 window.removeEventListener("pointerup", onUp);
+                window.removeEventListener("pointercancel", onUp);
                 stack.classList.remove("grid-editing");
                 if (moved) { ctx.saveActiveLayout(); ctx.render(container); }
             };
             window.addEventListener("pointermove", onMove);
             window.addEventListener("pointerup", onUp);
+            window.addEventListener("pointercancel", onUp);
         });
     });
 
@@ -338,12 +340,14 @@ export function wireBlockLayoutInteractions(container, ctx) {
         const onUp = () => {
             window.removeEventListener("pointermove", onMove);
             window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointercancel", onUp);
             stack.classList.remove("grid-editing");
             ctx.saveActiveLayout();
             ctx.render(container);
         };
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
     };
     container.querySelectorAll("[data-reg-resize-h]").forEach(el => {
         el.addEventListener("pointerdown", (e) => startRegionResize(e, el.dataset.regResizeH, "h"));
@@ -406,6 +410,7 @@ export function wireBlockLayoutInteractions(container, ctx) {
             const onUp = () => {
                 window.removeEventListener("pointermove", onMove);
                 window.removeEventListener("pointerup", onUp);
+                window.removeEventListener("pointercancel", onUp);
                 stack.classList.remove("grid-editing");
                 blk.classList.remove("dragging");
                 ghost?.remove();
@@ -419,6 +424,7 @@ export function wireBlockLayoutInteractions(container, ctx) {
 
             window.addEventListener("pointermove", onMove);
             window.addEventListener("pointerup", onUp);
+            window.addEventListener("pointercancel", onUp);
         });
     });
 
@@ -437,12 +443,16 @@ export function wireBlockLayoutInteractions(container, ctx) {
         const minSpan = getMinSpanForKey(id);
         const { colPitch, rowPitch } = getGridMetrics(stack);
         let latestRects = baseRects;
-
-        stack.classList.add("grid-editing");
+        let moved = false;
 
         const onMove = (ev) => {
             const dx = ev.clientX - startX;
             const dy = (ev.clientY - startY) + (stack.scrollTop - startScrollTop);
+            if (!moved && Math.hypot(dx, dy) < 4) return;
+            if (!moved) {
+                moved = true;
+                stack.classList.add("grid-editing");
+            }
 
             let nextSpan = orig.span;
             let nextRowSpan = orig.rowSpan;
@@ -467,15 +477,19 @@ export function wireBlockLayoutInteractions(container, ctx) {
         const onUp = () => {
             window.removeEventListener("pointermove", onMove);
             window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointercancel", onUp);
             stack.classList.remove("grid-editing");
             removeResizeHud(blk);
-            activeLayout.rects = latestRects;
-            ctx.saveActiveLayout();
-            ctx.render(container);
+            if (moved) {
+                activeLayout.rects = latestRects;
+                ctx.saveActiveLayout();
+                ctx.render(container);
+            }
         };
 
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
     };
 
     container.querySelectorAll("[data-resize-blk]").forEach(bar => {

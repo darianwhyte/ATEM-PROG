@@ -2011,7 +2011,7 @@ const AtemUiTestSuite = (() => {
                         const sent = [];
                         AtemBridge._attachMockTransport({ readyState: 1, send: (raw) => sent.push(JSON.parse(raw)) }, { connected: true, liveSync: true });
                         try {
-                            stage.querySelector('[data-aud-mix="1:on"]')?.click();
+                            stage.querySelector('[data-aud-mix-ch="1"][data-aud-mix-opt="on"]')?.click();
                             assertEqual(AudioMixerEngine.resolveChannel("1").mixOption, "on", "Clicking ON sets channel 1 mixOption to on");
                             assert(sent.some(m => m.cmd === "setAudioChannel" && m.channelId === 1 && m.mixOption === "on"), "Live sync emits setAudioChannel mixOption");
 
@@ -2074,6 +2074,74 @@ const AtemUiTestSuite = (() => {
                         } finally {
                             AtemBridge._detachMockTransport();
                         }
+                    }
+                },
+                {
+                    name: "Batch 4 regressions: split-stereo audio, GFX scale/bake UI gating, empty macro slot, CueStack Aux & ISO guard",
+                    fn() {
+                        const stage = getStage();
+
+                        // 1. Split-stereo Fairlight key with colon ("1301:-65279") ON button works cleanly
+                        resetFreshProfile("ATEM Mini Extreme");
+                        AudioMixerEngine.ensureState();
+                        state.audio.channels["1301:-65279"] = {
+                            id: 1301, key: "1301:-65279", sourceId: "-65279",
+                            label: "Cam 1 L", gainDb: 0, balance: 0, mixOption: "off",
+                            leftDb: -100, rightDb: -100, leftPeakDb: -100, rightPeakDb: -100
+                        };
+                        ViewAudio.render(stage);
+                        stage.querySelector('[data-aud-mix-ch="1301:-65279"][data-aud-mix-opt="on"]')?.click();
+                        assertEqual(state.audio.channels["1301:-65279"].mixOption, "on", "Split-stereo Fairlight channel ON button works with colon in key");
+
+                        // 2. GFX Scale slider shows "100%" (not "1.00") & Bake List disabled for dynamic-only ticker-crawl
+                        if (typeof createDefaultGfxState === "function") state.gfx = createDefaultGfxState();
+                        const l3 = state.gfx.cues[0];
+                        ViewGfx.setSelectedCueId(l3.id);
+                        ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-itab="cue"]')?.click();
+                        const scaleReadout = stage.querySelector('[data-ro="gfxScale"]');
+                        assertEqual(scaleReadout?.value, "100", "GFX Scale readout renders 100% instead of 1.00%");
+
+                        const tickerCue = GfxEngine.addCue("ticker-crawl", { name: "Live Ticker" });
+                        ViewGfx.setSelectedCueId(tickerCue.id);
+                        ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-itab="list"]')?.click();
+                        const bakeBtn = stage.querySelector("#btnGfxBakeList");
+                        assert(!!bakeBtn && bakeBtn.disabled === true, "Dynamic-only ticker-crawl disables Bake List button");
+
+                        // 3. ViewMacros allows selecting empty slots when Show Empty checked & protects Slot 1 when pool is full
+                        resetFreshProfile("ATEM Mini Pro");
+                        state.macros = new Array(100).fill(null);
+                        MacroEngine.createBlankMacro(0, "First Macro");
+                        ViewMacros.render(stage);
+                        stage.querySelector("#macShowEmpty")?.click();
+                        stage.querySelector('[data-mslot="2"]')?.click();
+                        assert(!!stage.querySelector("#btnMacCreateInSlot"), "Clicking empty macro slot 3 preserves empty slot selection instead of snapping back");
+
+                        state.macros = Array.from({ length: 100 }, (_, i) => ({ index: i, name: `M${i + 1}`, description: "", hotkey: "", ops: [] }));
+                        ViewMacros.render(stage);
+                        stage.querySelector("#btnMacNew")?.click();
+                        assertEqual(state.macros[0].name, "M1", "+ Blank Macro does not overwrite Macro #1 when all 100 slots are full");
+
+                        // 4. CueStack Aux default uses valid "me1" and Aux dropdown offers "me1"
+                        resetFreshProfile("ATEM 2 M/E Constellation HD");
+                        const csCue = CueStackEngine.addCue({
+                            number: "88",
+                            title: "Aux Valid Test",
+                            actions: [{ type: "aux.setSource", aux: 1, source: "me1" }]
+                        });
+                        CueStackEngine.standby(csCue.id);
+                        ViewCueStack.render(stage);
+                        stage.querySelector(`[data-cs-row="${csCue.id}"]`)?.click();
+                        const auxSrcOpt = stage.querySelector('[data-cs-act-param="0:source:str"] option[value="me1"]');
+                        assert(!!auxSrcOpt, "CueStack Aux Route dropdown includes valid me1 source");
+                        CueStackEngine.deleteCue(csCue.id);
+
+                        // 5. Stream/Rec Drawer disables ISO recording checkbox on non-ISO ATEM Mini Pro
+                        resetFreshProfile("ATEM Mini Pro");
+                        OverlaysUI.openStreamRecDrawer();
+                        assertEqual(document.getElementById("chkOvrRecISO")?.disabled, true, "Non-ISO ATEM Mini Pro disables Record ISO checkbox");
+                        OverlaysUI.close();
                     }
                 }
             ]

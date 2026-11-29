@@ -98,8 +98,10 @@ function enhanceRangeInputs(root) {
         const unit = unitMatch ? unitMatch[1] : "";
         const maxVal = Number(range.max);
         const minVal = Number(range.min);
-        const isScalePct = unit === "%" && Number.isFinite(maxVal) && maxVal <= 1;
-        const scaleFactor = isScalePct ? 100 : 1;
+        const explicitScale = Number(range.dataset.roScale);
+        const hasExplicitScale = Number.isFinite(explicitScale) && explicitScale > 0;
+        const isScalePct = hasExplicitScale || (unit === "%" && Number.isFinite(maxVal) && maxVal <= 1);
+        const scaleFactor = hasExplicitScale ? explicitScale : (isScalePct ? 100 : 1);
 
         const formatDisplay = (rawVal) => {
             const scaled = Number(rawVal) * scaleFactor;

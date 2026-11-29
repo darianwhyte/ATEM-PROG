@@ -456,26 +456,42 @@ export function wireInspectorControls(container, liveWs, ctx) {
         else SwitcherEngine.setLayerSource(liveWs, idx, e.target.value, group);
     });
     container.querySelector("#cmpKeyType")?.addEventListener("change", (e) => {
-        if (staging) { layer.keyType = e.target.value; rerender(); }
-        else if (!SwitcherEngine.changeLayerKeyType(liveWs, idx, e.target.value)) {
+        if (staging) {
+            if (!ctx.changeDraftKeyType(liveWs, layer, e.target.value)) {
+                AppUI.toast("No free DVE channels available on this ATEM model.", "err");
+            }
+            rerender();
+        } else if (!SwitcherEngine.changeLayerKeyType(liveWs, idx, e.target.value)) {
             AppUI.toast("No free DVE channels available on this ATEM model.", "err");
         }
     });
     container.querySelector("#cmpFlyingKey")?.addEventListener("change", (e) => {
-        if (staging) { layer.flyingKey = e.target.checked; rerender(); }
-        else if (!SwitcherEngine.changeLayerFlyingKey(liveWs, idx, e.target.checked)) {
+        if (staging) {
+            if (!ctx.changeDraftFlyingKey(liveWs, layer, e.target.checked)) {
+                AppUI.toast("No free DVE channels available.", "err");
+            }
+            rerender();
+        } else if (!SwitcherEngine.changeLayerFlyingKey(liveWs, idx, e.target.checked)) {
             AppUI.toast("No free DVE channels available.", "err");
         }
     });
     container.querySelector("#cmpQuickEnableDve")?.addEventListener("click", () => {
-        if (staging) { layer.keyType = "dve"; rerender(); }
-        else if (!SwitcherEngine.changeLayerKeyType(liveWs, idx, "dve")) {
+        if (staging) {
+            if (!ctx.changeDraftKeyType(liveWs, layer, "dve")) {
+                AppUI.toast("No free DVE channels available on this ATEM model.", "err");
+            }
+            rerender();
+        } else if (!SwitcherEngine.changeLayerKeyType(liveWs, idx, "dve")) {
             AppUI.toast("No free DVE channels available on this ATEM model.", "err");
         }
     });
     container.querySelector("#cmpQuickEnableFly")?.addEventListener("click", () => {
-        if (staging) { layer.flyingKey = true; rerender(); }
-        else if (!SwitcherEngine.changeLayerFlyingKey(liveWs, idx, true)) {
+        if (staging) {
+            if (!ctx.changeDraftFlyingKey(liveWs, layer, true)) {
+                AppUI.toast("No free DVE channels available.", "err");
+            }
+            rerender();
+        } else if (!SwitcherEngine.changeLayerFlyingKey(liveWs, idx, true)) {
             AppUI.toast("No free DVE channels available.", "err");
         }
     });
@@ -552,12 +568,59 @@ export function wireInspectorControls(container, liveWs, ctx) {
             SwitcherEngine.setLayerSize(liveWs, idx, 1, group);
         }
     });
-    container.querySelector("#cmpFlyRate")?.addEventListener("change", (e) => SwitcherEngine.setUSKFlyRate(liveWs, idx, Number(e.target.value) || 25));
-    container.querySelector("#cmpSetA")?.addEventListener("click", () => { SwitcherEngine.setUSKKeyframe(liveWs, idx, "A"); AppUI.toast("Stored Keyframe A", "ok"); });
-    container.querySelector("#cmpSetB")?.addEventListener("click", () => { SwitcherEngine.setUSKKeyframe(liveWs, idx, "B"); AppUI.toast("Stored Keyframe B", "ok"); });
-    container.querySelector("#cmpRunA")?.addEventListener("click", () => SwitcherEngine.runUSKKeyframe(liveWs, idx, "A"));
-    container.querySelector("#cmpRunB")?.addEventListener("click", () => SwitcherEngine.runUSKKeyframe(liveWs, idx, "B"));
-    container.querySelector("#cmpRunFull")?.addEventListener("click", () => SwitcherEngine.runUSKKeyframe(liveWs, idx, "Full"));
+    container.querySelector("#cmpFlyRate")?.addEventListener("change", (e) => {
+        const rate = Math.max(1, Math.min(250, Number(e.target.value) || 25));
+        if (staging) { layer.flyRate = rate; }
+        else SwitcherEngine.setUSKFlyRate(liveWs, idx, rate);
+    });
+    container.querySelector("#cmpSetA")?.addEventListener("click", () => {
+        if (staging) {
+            layer.keyframes ??= {};
+            layer.keyframes.A = { x: layer.x ?? 0, y: layer.y ?? 0, size: layer.size ?? 1 };
+            AppUI.toast("Stored Staged Keyframe A", "ok");
+        } else {
+            SwitcherEngine.setUSKKeyframe(liveWs, idx, "A");
+            AppUI.toast("Stored Keyframe A", "ok");
+        }
+    });
+    container.querySelector("#cmpSetB")?.addEventListener("click", () => {
+        if (staging) {
+            layer.keyframes ??= {};
+            layer.keyframes.B = { x: layer.x ?? 0, y: layer.y ?? 0, size: layer.size ?? 1 };
+            AppUI.toast("Stored Staged Keyframe B", "ok");
+        } else {
+            SwitcherEngine.setUSKKeyframe(liveWs, idx, "B");
+            AppUI.toast("Stored Keyframe B", "ok");
+        }
+    });
+    container.querySelector("#cmpRunA")?.addEventListener("click", () => {
+        if (staging) {
+            const kf = layer.keyframes?.A;
+            if (!kf) return AppUI.toast("Store Staged Keyframe A first (or switch to Live mode).", "err");
+            layer.x = kf.x; layer.y = kf.y; layer.size = kf.size;
+            rerender();
+        } else {
+            SwitcherEngine.runUSKKeyframe(liveWs, idx, "A");
+        }
+    });
+    container.querySelector("#cmpRunB")?.addEventListener("click", () => {
+        if (staging) {
+            const kf = layer.keyframes?.B;
+            if (!kf) return AppUI.toast("Store Staged Keyframe B first (or switch to Live mode).", "err");
+            layer.x = kf.x; layer.y = kf.y; layer.size = kf.size;
+            rerender();
+        } else {
+            SwitcherEngine.runUSKKeyframe(liveWs, idx, "B");
+        }
+    });
+    container.querySelector("#cmpRunFull")?.addEventListener("click", () => {
+        if (staging) {
+            layer.x = 0; layer.y = 0; layer.size = 1;
+            rerender();
+        } else {
+            SwitcherEngine.runUSKKeyframe(liveWs, idx, "Full");
+        }
+    });
 
     // Crop, Mask, Border
     container.querySelector("#cmpCropEn")?.addEventListener("change", (e) => {

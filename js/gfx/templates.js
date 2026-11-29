@@ -368,8 +368,9 @@ export function buildThemeStyleAttr(theme = {}, overrides = {}) {
         ...theme,
         ...overrides
     };
-    const safePct = Math.max(0, Math.min(12, Number(t.safeMarginPct) || 5));
-    const rad = Math.max(0, Math.min(36, Number(t.radius) || 10));
+    const finiteOr = (v, fb) => (v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v))) ? Number(v) : fb;
+    const safePct = Math.max(0, Math.min(12, finiteOr(t.safeMarginPct, 5)));
+    const rad = Math.max(0, Math.min(36, finiteOr(t.radius, 10)));
     return [
         `--gfx-primary:${escapeHtml(t.primary)}`,
         `--gfx-accent:${escapeHtml(t.accent)}`,
@@ -387,7 +388,7 @@ export function buildThemeStyleAttr(theme = {}, overrides = {}) {
 function logoImgHtml(theme, cls = "gfx-logo-img") {
     const src = theme?.logoDataUrl || "";
     if (!src) return "";
-    return `<img class="${cls}" src="${escapeHtml(src)}" alt="">`;
+    return `<img class="${cls}" src="${escapeHtml(src)}" alt="" />`;
 }
 
 // =========================================================================
@@ -1263,10 +1264,72 @@ export function getAllTemplates(customTemplates = []) {
     return [...GFX_TEMPLATES, ...(Array.isArray(customTemplates) ? customTemplates : [])];
 }
 
-function sanitizeCustomHtml(html) {
-    return String(html || "")
-        .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
-        .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+export function sanitizeCustomHtml(html) {
+    const raw = String(html || "");
+    if (typeof DOMParser !== "undefined") {
+        try {
+            const doc = new DOMParser().parseFromString(raw, "text/html");
+            doc.querySelectorAll("script, iframe, object, embed, link, meta, base, form, foreignObject").forEach(el => el.remove());
+            const urlAttrs = new Set(["href", "src", "xlink:href", "action", "formaction", "poster"]);
+            doc.body.querySelectorAll("*").forEach(el => {
+                for (const attr of Array.from(el.attributes)) {
+                    const name = attr.name.toLowerCase();
+                    const val = String(attr.value || "").replace(/[\u0000-\u0020]+/g, "").toLowerCase();
+                    if (name.startsWith("on") || name === "srcdoc") {
+                        el.removeAttribute(attr.name);
+                        continue;
+                    }
+                    if (urlAttrs.has(name) && (/^(javascript|vbscript):/i.test(val) || /^data:(?!image\/(png|jpeg|jpg|gif|webp);)/i.test(val))) {
+                        el.removeAttribute(attr.name);
+                    }
+                }
+            });
+            return doc.body.innerHTML;
+        } catch {}
+    }
+    let cleaned = raw;
+    let prev = "";
+    while (cleaned !== prev) {
+        prev = cleaned;
+        cleaned = cleaned
+            .replace(/<script[\s\S]*?>[\s\S]*?<\/script\s*>/gi, "")
+            .replace(/<\/?(?:script|iframe|object|embed|link|meta|base|form|foreignObject)\b[^>]*>/gi, "")
+            .replace(/([\s/"'=])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "$1")
+            .replace(/\b(?:javascript|vbscript)\s*:/gi, "blocked:");
+    }
+    return cleaned;
+}
+
+export function canPrebakeCue(cue, tpl = null) {
+    const resolvedTpl = tpl || (cue?.templateId ? getBuiltinTemplate(cue.templateId) : null);
+    const tplId = resolvedTpl?.id || cue?.templateId || "";
+    if (tplId === "countdown-timer") {
+        return { allowed: false, reason: "Live timers cannot be pre-baked as static stills." };
+    }
+    if (tplId === "ticker-crawl") {
+        return { allowed: false, reason: "Scrolling tickers require Webpage Dynamic output and cannot be pre-baked." };
+    }
+    if (tplId === "scoreboard-bar") {
+        return { allowed: false, reason: "Live scoreboards with match clocks cannot be pre-baked." };
+    }
+    if (tplId === "corner-bug" && cue?.fields?.showClock === true) {
+        return { allowed: false, reason: "Corner bugs with a live clock cannot be pre-baked." };
+    }
+    const isBuiltin = GFX_TEMPLATES.some(b => b.id === tplId);
+    if (!isBuiltin && resolvedTpl?.hasTimer) {
+        return { allowed: false, reason: "Templates with a live timer cannot be pre-baked." };
+    }
+
+    const hasDynamicToken = (str) => /\{\{\s*(?:feed\.[a-zA-Z0-9_.\-]+|_clock|_timerDisplay)\s*\}\}/.test(String(str || ""));
+    const fieldsMatch = Object.values(cue?.fields || {}).some(hasDynamicToken);
+    const bindingsMatch = Object.values(cue?.fieldBindings || {}).some(v => String(v || "").trim().length > 0);
+    const itemsMatch = Array.isArray(cue?.items) && cue.items.some(it => it && Object.values(it).some(hasDynamicToken));
+    const tplHtmlMatch = hasDynamicToken(resolvedTpl?.html) || (Array.isArray(resolvedTpl?.elements) && resolvedTpl.elements.some(el => el?.kind === "timer" || hasDynamicToken(el?.text)));
+
+    if (fieldsMatch || bindingsMatch || itemsMatch || tplHtmlMatch) {
+        return { allowed: false, reason: "Cues bound to live data feeds, clocks, or timers cannot be pre-baked." };
+    }
+    return { allowed: true, reason: "" };
 }
 
 export function extractTemplateFields(tpl) {
@@ -1332,13 +1395,13 @@ function renderCustomVisualTemplate(tpl, f, theme) {
         if (el.kind === "shape") return `<div style="${st}"></div>`;
         if (el.kind === "image") {
             const src = f[el.fieldKey] || theme?.logoDataUrl || el.src || "";
-            return src ? `<img src="${escapeHtml(src)}" alt="" style="${st};object-fit:contain;">` : "";
+            return src ? `<img src="${escapeHtml(src)}" alt="" style="${st};object-fit:contain;" />` : "";
         }
         if (el.kind === "timer") {
             const statusCls = f._timerOver ? "is-over" : (f._timerLow ? "is-low" : (f._timerWarn ? "is-warn" : ""));
             return `<div class="${statusCls}" style="${st};font-variant-numeric:tabular-nums;" data-gfx-field="_timerDisplay">${escapeHtml(f._timerDisplay || "05:00")}</div>`;
         }
-        const rawText = String(el.text || "").replace(/\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}/g, (_, k) => escapeHtml(f[k] ?? ""));
+        const rawText = escapeHtml(String(el.text || "")).replace(/\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}/g, (_, k) => escapeHtml(f[k] ?? ""));
         const fAttr = el.fieldKey ? `data-gfx-field="${escapeHtml(el.fieldKey)}"` : "";
         return `<div style="${st}" ${fAttr}>${rawText}</div>`;
     }).join("");
@@ -1356,12 +1419,12 @@ export function convertVisualTemplateToHtml(tpl) {
         if (el.kind === "shape") {
             lines.push(`  <div class="${cls}"></div>`);
         } else if (el.kind === "image") {
-            lines.push(`  <img class="${cls}" src="{{logo}}" alt="" style="object-fit:contain;">`);
+            lines.push(`  <img class="${cls}" src="{{logo}}" alt="" style="object-fit:contain;" />`);
         } else if (el.kind === "timer") {
             lines.push(`  <div class="${cls}" data-gfx-field="_timerDisplay">{{_timerDisplay}}</div>`);
         } else {
             const fAttr = el.fieldKey ? ` data-gfx-field="${escapeHtml(el.fieldKey)}"` : "";
-            lines.push(`  <div class="${cls}"${fAttr}>${el.text || ""}</div>`);
+            lines.push(`  <div class="${cls}"${fAttr}>${escapeHtml(el.text || "")}</div>`);
         }
     });
     lines.push(`</div>`);
@@ -1369,7 +1432,8 @@ export function convertVisualTemplateToHtml(tpl) {
 }
 
 function renderCustomHtmlTemplate(tpl, f, theme) {
-    const css = String(tpl.css || "").replace(/<\/style/gi, "");
+    let css = String(tpl.css || "");
+    while (/<\/style/i.test(css)) css = css.replace(/<\/style/gi, "");
     const safeHtml = sanitizeCustomHtml(tpl.html || "").replace(/\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}/g, (_, k) => {
         if (k === "logo") return escapeHtml(theme?.logoDataUrl || "");
         return escapeHtml(f[k] ?? "");

@@ -13,9 +13,22 @@ const MacroPlayer = (() => {
     let sandboxState = null;
     let sandboxMacroSlot = -1;
     let sandboxCursor = -1;
+    let activeDelayTimer = null;
+    let activeDelayResolve = null;
 
     function delay(ms) {
-        return new Promise(resolve => setTimeout(resolve, ms));
+        return new Promise(resolve => {
+            if (abortPlayback) {
+                resolve();
+                return;
+            }
+            activeDelayResolve = () => {
+                activeDelayTimer = null;
+                activeDelayResolve = null;
+                resolve();
+            };
+            activeDelayTimer = setTimeout(activeDelayResolve, ms);
+        });
     }
 
     function createSandboxState() {
@@ -221,6 +234,13 @@ const MacroPlayer = (() => {
 
     function stopPlayback() {
         abortPlayback = true;
+        if (activeDelayTimer !== null) {
+            clearTimeout(activeDelayTimer);
+            activeDelayTimer = null;
+        }
+        if (activeDelayResolve) {
+            activeDelayResolve();
+        }
     }
 
     function resetPreviewToLiveState() {

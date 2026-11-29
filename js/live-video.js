@@ -267,12 +267,15 @@ const LiveVideoManager = (() => {
         rafId = requestAnimationFrame(tickLoop);
     }
 
+    let captureToken = 0;
+
     async function startCapture(deviceId = activeDeviceId) {
         if (!navigator.mediaDevices?.getUserMedia) {
             alert("This browser does not support getUserMedia video capture.");
             return false;
         }
         stopCapture({ silent: true });
+        const myToken = ++captureToken;
 
         const constraints = {
             audio: false,
@@ -282,13 +285,26 @@ const LiveVideoManager = (() => {
         };
 
         try {
-            mediaStream = await navigator.mediaDevices.getUserMedia(constraints);
-            const track = mediaStream.getVideoTracks()[0];
+            const stream = await navigator.mediaDevices.getUserMedia(constraints);
+            if (myToken !== captureToken) {
+                stream.getTracks().forEach(t => t.stop());
+                return false;
+            }
+            const track = stream.getVideoTracks()[0];
             activeDeviceId = track?.getSettings?.().deviceId || deviceId || "";
+            mediaStream = stream;
+            track?.addEventListener?.("ended", () => {
+                if (mediaStream === stream) stopCapture();
+            });
 
             const el = ensureVideoEl();
-            el.srcObject = mediaStream;
+            el.srcObject = stream;
             await el.play();
+            if (myToken !== captureToken) {
+                stream.getTracks().forEach(t => t.stop());
+                if (mediaStream === stream) mediaStream = null;
+                return false;
+            }
 
             lastDrawTs = 0;
             rafId = requestAnimationFrame(tickLoop);
@@ -304,6 +320,7 @@ const LiveVideoManager = (() => {
     }
 
     function stopCapture({ silent = false } = {}) {
+        captureToken++;
         if (rafId !== null) {
             cancelAnimationFrame(rafId);
             rafId = null;

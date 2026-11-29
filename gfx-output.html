@@ -56,6 +56,18 @@
         const outFilter = params.get("out") || "program";
         const bgMode = params.get("bg") || "transparent";
         const chFilter = (params.get("ch") || "all").toLowerCase();
+        let authHashToken = "";
+        try {
+            if (location.hash) {
+                const hp = new URLSearchParams(location.hash.replace(/^#/, ""));
+                authHashToken = (hp.get("token") || "").trim();
+                if (authHashToken) {
+                    hp.delete("token");
+                    const rem = hp.toString();
+                    history.replaceState?.(null, "", location.pathname + (location.search || "") + (rem ? `#${rem}` : ""));
+                }
+            }
+        } catch {}
 
         document.title = `ATEM-PROG GFX · ${outFilter}`;
         document.body.className = `bg-${bgMode}`;
@@ -77,8 +89,10 @@
         });
 
         // Track active channel slots for Partial vs Full Refresh transitions
-        const channelSlots = new Map(); // channelId -> { el, cueId, signature }
+        const channelSlots = new Map(); // channelId -> { el, cueId, outTimer, exiting, removeSlotKey, lastRevision, lastRenderSig }
         let latestGfx = null;
+        let lastSessionId = null;
+        let lastSeq = 0;
 
         function ensureChannelSlot(channelId) {
             let entry = channelSlots.get(channelId);
@@ -87,7 +101,16 @@
                 el.className = "gfx-channel-slot";
                 el.dataset.channel = channelId;
                 root.appendChild(el);
-                entry = { el, cueId: null, outTimer: null, exitEl: null };
+                entry = {
+                    el,
+                    cueId: null,
+                    outTimer: null,
+                    exiting: false,
+                    removeSlotKey: null,
+                    lastRevision: null,
+                    lastRenderSig: null,
+                    exitEl: null
+                };
                 channelSlots.set(channelId, entry);
             }
             return entry;
@@ -153,12 +176,31 @@
             return patchedAny;
         }
 
-        function animateOut(entry) {
+        function animateOut(entry, { removeSlotKey = null } = {}) {
+            if (entry.exiting && entry.outTimer) {
+                if (removeSlotKey && !entry.removeSlotKey) entry.removeSlotKey = removeSlotKey;
+                return;
+            }
             if (entry.outTimer) { clearTimeout(entry.outTimer); entry.outTimer = null; }
-            const wrap = entry.el.querySelector(".gfx-cue-wrap");
-            if (!wrap || !entry.cueId) {
+            entry.exiting = true;
+            entry.removeSlotKey = removeSlotKey;
+            const finalize = () => {
+                const rmKey = entry.removeSlotKey;
                 entry.el.innerHTML = "";
                 entry.cueId = null;
+                entry.outTimer = null;
+                entry.exiting = false;
+                entry.removeSlotKey = null;
+                entry.lastRevision = null;
+                entry.lastRenderSig = null;
+                if (rmKey && channelSlots.get(rmKey) === entry) {
+                    entry.el.remove();
+                    channelSlots.delete(rmKey);
+                }
+            };
+            const wrap = entry.el.querySelector(".gfx-cue-wrap");
+            if (!wrap || !entry.cueId) {
+                finalize();
                 return;
             }
             const cue = (latestGfx?.cues || []).find(c => c.id === entry.cueId);
@@ -167,23 +209,31 @@
                 : null;
             const outAnim = cue?.animOut || tpl?.defaultAnimOut || "fade";
             if (outAnim === "none") {
-                entry.el.innerHTML = "";
-                entry.cueId = null;
+                finalize();
                 return;
             }
             wrap.className = `gfx-cue-wrap gfx-anim-out-${outAnim}`;
-            entry.outTimer = setTimeout(() => {
-                entry.el.innerHTML = "";
-                entry.cueId = null;
-                entry.outTimer = null;
-            }, 340);
+            entry.outTimer = setTimeout(finalize, 340);
         }
 
         function getActiveSlotsForOutput(gfx) {
             const slots = [];
             const liveMap = gfx.liveSlots || {};
+            const validChannelIds = new Set((gfx.channels || []).map(ch => ch?.id).filter(Boolean));
+            const hasOutputs = Array.isArray(gfx.outputs);
+            const validOutputIds = hasOutputs ? new Set(gfx.outputs.map(o => o?.id).filter(Boolean)) : null;
+
             if (outFilter === "all") {
-                Object.values(liveMap).forEach(s => { if (s) slots.push(s); });
+                Object.values(liveMap).forEach(s => {
+                    if (!s) return;
+                    const chId = s.channelId || s.id;
+                    if (!validChannelIds.has(chId)) return;
+                    if (hasOutputs && s.outputId && s.outputId !== "program" && !validOutputIds.has(s.outputId)) return;
+                    slots.push(s);
+                });
+                return slots;
+            }
+            if (hasOutputs && outFilter !== "program" && !validOutputIds.has(outFilter)) {
                 return slots;
             }
             (gfx.channels || []).forEach(ch => {
@@ -208,6 +258,8 @@
                 if (entry.cueId) animateOut(entry);
                 return;
             }
+            entry.exiting = false;
+            entry.removeSlotKey = null;
 
             const runtime = {
                 timer: gfx.timers?.[cue.id] || null,
@@ -220,13 +272,45 @@
             const isSameCue = entry.cueId === cue.id && entry.el.querySelector("[data-gfx-cue]");
             const hint = gfx.updateHint;
             const tpl = (gfx.customTemplates || []).find(t => t.id === cue.templateId) || getBuiltinTemplate(cue.templateId);
-            const hintMatch = hint && hint.channelId === chId && (!hint.outputId || hint.outputId === (slot.outputId || outFilter));
+            const slotRev = slot.revision ?? 0;
+            const renderSig = JSON.stringify({
+                cueId: cue.id,
+                tplId: cue.templateId,
+                fields: cue.fields,
+                items: cue.items,
+                activeItemIndex: cue.activeItemIndex,
+                overrides: cue.overrides,
+                transform: cue.transform,
+                updateMode: cue.updateMode,
+                theme: gfx.theme,
+                customTpl: (gfx.customTemplates || []).find(t => t.id === cue.templateId) || null,
+                timer: runtime.timer,
+                dataFeed: runtime.dataFeedData
+            });
+
+            if (isSameCue && slotRev === entry.lastRevision && renderSig === entry.lastRenderSig) {
+                return;
+            }
+
+            const hintMatch = hint && (hint.all || (hint.channelId === chId && (!hint.outputId || hint.outputId === (slot.outputId || outFilter))));
             const updateMode = (hintMatch && hint.mode) ? hint.mode : (cue.updateMode || tpl.defaultUpdateMode || "full");
+
+            // In-place structural re-render (e.g. theme, custom template, ticker items, showClock toggle) without exit/enter flicker
+            if (isSameCue && updateMode === "rerender") {
+                if (entry.outTimer) { clearTimeout(entry.outTimer); entry.outTimer = null; }
+                entry.el.innerHTML = renderCueHtml(cue, gfx.theme, { ...runtime, animState: "idle" }).html;
+                entry.cueId = cue.id;
+                entry.lastRevision = slotRev;
+                entry.lastRenderSig = renderSig;
+                return;
+            }
 
             // Partial refresh: update dynamic fields smoothly in place without tearing down outer card!
             if (isSameCue && updateMode === "partial") {
                 if (entry.outTimer) { clearTimeout(entry.outTimer); entry.outTimer = null; }
                 applyPartialUpdate(entry, cue, gfx.theme, runtime);
+                entry.lastRevision = slotRev;
+                entry.lastRenderSig = renderSig;
                 return;
             }
 
@@ -241,6 +325,8 @@
                         entry.outTimer = null;
                         entry.el.innerHTML = renderCueHtml(cue, gfx.theme, runtime).html;
                         entry.cueId = cue.id;
+                        entry.lastRevision = slotRev;
+                        entry.lastRenderSig = renderSig;
                     }, 300);
                     return;
                 }
@@ -250,22 +336,41 @@
             if (entry.outTimer) { clearTimeout(entry.outTimer); entry.outTimer = null; }
             entry.el.innerHTML = renderCueHtml(cue, gfx.theme, runtime).html;
             entry.cueId = cue.id;
+            entry.lastRevision = slotRev;
+            entry.lastRenderSig = renderSig;
         }
 
         function applyGfxPayload(gfx) {
             if (!gfx || !Array.isArray(gfx.channels)) return;
+            if (gfx.sessionId && Number.isFinite(gfx.seq)) {
+                if (gfx.sessionId === lastSessionId && gfx.seq <= lastSeq) return;
+                lastSessionId = gfx.sessionId;
+                lastSeq = gfx.seq;
+            }
             latestGfx = gfx;
-            getActiveSlotsForOutput(gfx).forEach(slot => renderChannel(slot, gfx));
+            const activeSlotKeys = new Set();
+            getActiveSlotsForOutput(gfx).forEach(slot => {
+                const chId = slot.channelId || slot.id;
+                if (!chId || (chFilter !== "all" && chId.toLowerCase() !== chFilter)) return;
+                activeSlotKeys.add(`${slot.outputId || outFilter}:${chId}`);
+                renderChannel(slot, gfx);
+            });
+            for (const [slotKey, entry] of Array.from(channelSlots.entries())) {
+                if (!activeSlotKeys.has(slotKey)) {
+                    animateOut(entry, { removeSlotKey: slotKey });
+                }
+            }
         }
 
         window.__applyGfxState = applyGfxPayload;
 
         // 1. Local BroadcastChannel (zero-bridge, sub-frame)
-        if (typeof BroadcastChannel !== "undefined") {
+        if (params.get("bc") !== "0" && typeof BroadcastChannel !== "undefined") {
             const bc = new BroadcastChannel("atem_prog_gfx_v1");
             bc.addEventListener("message", (ev) => {
                 if (ev.data?.type === "gfxState" && ev.data.gfx) applyGfxPayload(ev.data.gfx);
             });
+            try { bc.postMessage({ type: "gfxRequestState" }); } catch {}
         }
 
         // 2. PostMessage harness support (for embedded/E2E testing)
@@ -274,7 +379,7 @@
         });
 
         // 3. Bridge WebSocket relay (LAN, OBS Browser Source, external display)
-        if (location.protocol === "http:" || location.protocol === "https:") {
+        if (params.get("ws") !== "0" && (location.protocol === "http:" || location.protocol === "https:")) {
             let retryMs = 1000;
             const connectWs = () => {
                 const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -291,7 +396,34 @@
                     retryMs = Math.min(8000, retryMs * 1.5);
                 });
             };
-            connectWs();
+            (async () => {
+                if (authHashToken) {
+                    try {
+                        const resp = await fetch("/api/auth/session", {
+                            method: "POST",
+                            credentials: "same-origin",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ token: authHashToken })
+                        });
+                        if (!resp.ok) {
+                            const data = await resp.json().catch(() => ({}));
+                            authHashToken = "";
+                            document.title = "GFX - Authentication Required";
+                            document.body.dataset.authError = data.error || "Invalid or expired bridge access token.";
+                            document.body.innerHTML = `<div style="position:absolute;inset:0;display:grid;place-items:center;background:#111827;color:#f8fafc;font-family:sans-serif;font-size:18px;text-align:center;padding:24px;">${(data.error || "Invalid or expired bridge access token.").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]))}</div>`;
+                            return;
+                        }
+                    } catch {
+                        authHashToken = "";
+                        document.body.dataset.authError = "Unable to establish bridge authentication.";
+                        document.title = "GFX - Authentication Required";
+                        document.body.innerHTML = '<div style="position:absolute;inset:0;display:grid;place-items:center;background:#111827;color:#f8fafc;font-family:sans-serif;font-size:18px;text-align:center;padding:24px;">Unable to establish bridge authentication.</div>';
+                        return;
+                    }
+                    authHashToken = "";
+                }
+                connectWs();
+            })();
         }
 
         // Smooth 250ms timer/clock interpolation on live output between 1Hz studio syncs

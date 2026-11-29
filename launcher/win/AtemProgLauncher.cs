@@ -262,6 +262,9 @@ namespace AtemProgLauncher
         private bool shownTrayBalloon = false;
         private bool pollInFlight = false;
         private bool allowVisible = true;
+        private bool lanAuthEnabled = false;
+        private string lanAuthToken = "";
+        private bool syncingLanAuthUi = false;
         private float dpiScale = 1f;
 
         private int S(int px)
@@ -288,6 +291,10 @@ namespace AtemProgLauncher
         private Button btnOpenTests;
         private ComboBox cmbInterface;
         private CheckBox chkLanAccess;
+        private CheckBox chkLanAuth;
+        private TextBox txtLanToken;
+        private Button btnCopyToken;
+        private Button btnRegenToken;
         private TextBox txtStudioUrl;
         private TextBox txtRemoteUrl;
         private Button btnCopyStudio;
@@ -418,7 +425,7 @@ namespace AtemProgLauncher
             MaximizeBox = false;
             MinimizeBox = true;
             AutoScaleMode = AutoScaleMode.None;
-            ClientSize = new Size(S(640), S(748));
+            ClientSize = new Size(S(640), S(760));
             BackColor = BgWindow;
             ForeColor = TextPrimary;
             Font = new Font("Segoe UI", 9f, FontStyle.Regular);
@@ -661,7 +668,7 @@ namespace AtemProgLauncher
             var netCard = new CardPanel
             {
                 Location = new Point(margin, y),
-                Size = new Size(cardW, S(214))
+                Size = new Size(cardW, S(226))
             };
 
             netCard.Controls.Add(MakeSectionTitle("Quick Launch & Remote Devices (iPad / Phone / Tally)", pad, S(12)));
@@ -781,11 +788,50 @@ namespace AtemProgLauncher
             btnCopyRemote.Click += (s, e) => CopyWithFeedback(txtRemoteUrl.Text, btnCopyRemote);
             netCard.Controls.Add(btnCopyRemote);
 
+            chkLanAuth = new CheckBox
+            {
+                Text = "Require LAN Access Token",
+                Location = new Point(pad, S(178)),
+                AutoSize = true,
+                Checked = false,
+                ForeColor = TextPrimary,
+                Font = new Font("Segoe UI", 8.25f)
+            };
+            chkLanAuth.CheckedChanged += (s, e) =>
+            {
+                if (syncingLanAuthUi) return;
+                SetLanAuthAsync(chkLanAuth.Checked, false);
+            };
+            netCard.Controls.Add(chkLanAuth);
+
+            txtLanToken = new TextBox
+            {
+                Location = new Point(cardW - S(296), S(175)),
+                Size = new Size(S(146), S(24)),
+                ReadOnly = true,
+                BorderStyle = BorderStyle.FixedSingle,
+                BackColor = BgInput,
+                ForeColor = StatusGreenFg,
+                Font = new Font("Consolas", 8.5f),
+                Visible = false
+            };
+            netCard.Controls.Add(txtLanToken);
+
+            btnCopyToken = MakeButton("Copy", cardW - S(144), S(174), S(64), S(25));
+            btnCopyToken.Visible = false;
+            btnCopyToken.Click += (s, e) => CopyWithFeedback(txtLanToken.Text, btnCopyToken);
+            netCard.Controls.Add(btnCopyToken);
+
+            btnRegenToken = MakeButton("↻ New", cardW - S(74), S(174), S(60), S(25));
+            btnRegenToken.Visible = false;
+            btnRegenToken.Click += (s, e) => SetLanAuthAsync(true, true);
+            netCard.Controls.Add(btnRegenToken);
+
             var lblHint = new Label
             {
-                Text = "Open the Touch Remote URL on any iPad or phone on the same Wi-Fi/LAN for switching or Camera Tally.",
-                Location = new Point(pad, S(178)),
-                Size = new Size(cardW - pad * 2, S(30)),
+                Text = "Localhost is auto-trusted; LAN URLs above include #token= (exchanged for an HttpOnly cookie) when enabled.",
+                Location = new Point(pad, S(202)),
+                Size = new Size(cardW - pad * 2, S(18)),
                 ForeColor = TextMuted,
                 Font = new Font("Segoe UI", 7.75f)
             };
@@ -1188,11 +1234,18 @@ namespace AtemProgLauncher
                 };
                 proc.Exited += (s, ev) =>
                 {
+                    lock (processLock)
+                    {
+                        if (!ReferenceEquals(bridgeProcess, proc)) return;
+                        if (!isQuitting)
+                        {
+                            serviceRunning = false;
+                            serviceStarting = false;
+                        }
+                    }
                     if (!isQuitting)
                     {
                         AppendLocalLog("Background service exited.");
-                        serviceRunning = false;
-                        serviceStarting = false;
                         UpdateUiSafe();
                     }
                 };
@@ -1347,6 +1400,13 @@ namespace AtemProgLauncher
                             atemConnected = GetBool(atemObj, "connected");
                             atemProduct = GetString(atemObj, "product");
                             atemIp = GetString(atemObj, "ip");
+                        }
+
+                        var authObj = data.ContainsKey("auth") ? data["auth"] as Dictionary<string, object> : null;
+                        if (authObj != null)
+                        {
+                            lanAuthEnabled = GetBool(authObj, "enabled");
+                            lanAuthToken = GetString(authObj, "token");
                         }
 
                         // Parse LAN URLs
@@ -1543,6 +1603,36 @@ namespace AtemProgLauncher
             });
         }
 
+        private void SetLanAuthAsync(bool enabled, bool regenerate)
+        {
+            if (!serviceRunning)
+            {
+                AppendLocalLog("Start the service first before changing LAN auth settings.");
+                return;
+            }
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    var ser = new JavaScriptSerializer();
+                    string body = ser.Serialize(new Dictionary<string, object>
+                    {
+                        { "enabled", enabled },
+                        { "regenerate", regenerate }
+                    });
+                    HttpPostJson(GetLocalUrl("/api/auth"), body, 1500);
+                }
+                catch (Exception ex)
+                {
+                    AppendLocalLog("LAN Auth update failed: " + ex.Message);
+                }
+                finally
+                {
+                    PollStatusAsync();
+                }
+            });
+        }
+
         // =====================================================================
         // UI SYNC & HELPERS
         // =====================================================================
@@ -1619,9 +1709,29 @@ namespace AtemProgLauncher
                 trayAtemItem.Text = "ATEM: No hardware connected";
             }
 
+            // Refresh LAN auth controls safely without triggering CheckedChanged
+            if (chkLanAuth != null)
+            {
+                syncingLanAuthUi = true;
+                try
+                {
+                    chkLanAuth.Enabled = serviceRunning;
+                    if (chkLanAuth.Checked != lanAuthEnabled) chkLanAuth.Checked = lanAuthEnabled;
+                    bool showTok = serviceRunning && lanAuthEnabled && !string.IsNullOrEmpty(lanAuthToken);
+                    txtLanToken.Visible = showTok;
+                    btnCopyToken.Visible = showTok;
+                    btnRegenToken.Visible = showTok;
+                    if (showTok && txtLanToken.Text != lanAuthToken) txtLanToken.Text = lanAuthToken;
+                }
+                finally
+                {
+                    syncingLanAuthUi = false;
+                }
+            }
+
             // Refresh LAN interfaces dropdown & tray submenu only if changed
             var sigBuilder = new StringBuilder();
-            foreach (var item in lanInterfaces) sigBuilder.Append(item.Iface).Append('=').Append(item.Ip).Append(';');
+            foreach (var item in lanInterfaces) sigBuilder.Append(item.Iface).Append('=').Append(item.RemoteUrl).Append(';');
             string sig = sigBuilder.ToString();
             if (sig != lastLanSignature && lanInterfaces.Count > 0)
             {

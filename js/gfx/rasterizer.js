@@ -5,7 +5,7 @@
 // - Supports 2+ MP Ping-Pong and Batch Pre-Baking entire Data Lists
 // =========================================================================
 
-import { GFX_BASE_CSS, renderCueHtml, resolveCueFields, getBuiltinTemplate } from "./templates.js";
+import { GFX_BASE_CSS, renderCueHtml, resolveCueFields, getBuiltinTemplate, canPrebakeCue } from "./templates.js";
 
 function uint8ToBase64(bytes) {
     let bin = "";
@@ -53,8 +53,11 @@ export function drawFallbackCueToCanvas(ctx, cue, theme = {}, runtime = {}) {
     const surface = theme.surface || "#0b1220";
     const textCol = theme.text || "#f8fafc";
     const mutedCol = theme.mutedText || "#cbd5e1";
-    const safeX = Math.round((w * (Number(theme.safeMarginPct) || 5)) / 100);
-    const safeY = Math.round((h * (Number(theme.safeMarginPct) || 5)) / 100);
+    const safePct = (theme.safeMarginPct !== undefined && theme.safeMarginPct !== null && theme.safeMarginPct !== "" && Number.isFinite(Number(theme.safeMarginPct)))
+        ? Math.max(0, Math.min(12, Number(theme.safeMarginPct)))
+        : 5;
+    const safeX = Math.round((w * safePct) / 100);
+    const safeY = Math.round((h * safePct) / 100);
 
     ctx.clearRect(0, 0, w, h);
 
@@ -133,7 +136,17 @@ export async function renderCueToCanvas(cue, theme = {}, runtime = {}, opts = {}
     const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
     const rendered = renderCueHtml(cue, theme, { ...runtime, animState: "idle" });
-    const xhtmlBody = rendered.html;
+    let xhtmlBody = rendered.html;
+    if (typeof DOMParser !== "undefined" && typeof XMLSerializer !== "undefined") {
+        try {
+            const parsedDoc = new DOMParser().parseFromString(`<div xmlns="http://www.w3.org/1999/xhtml">${rendered.html}</div>`, "text/html");
+            const ser = new XMLSerializer();
+            const host = parsedDoc.body?.firstElementChild;
+            if (host) {
+                xhtmlBody = Array.from(host.childNodes).map(n => ser.serializeToString(n)).join("");
+            }
+        } catch {}
+    }
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`
         + `<foreignObject x="0" y="0" width="100%" height="100%">`
         + `<div xmlns="http://www.w3.org/1999/xhtml" class="gfx-stage-root" style="width:${width}px;height:${height}px;background:transparent;">`
@@ -365,7 +378,7 @@ export async function bakeCueListToMediaPool(cue, theme = {}, runtime = {}, star
     let slotCursor = Math.max(0, startSlot);
 
     for (let i = 0; i < items.length; i++) {
-        while (scratchSet.has(slotCursor) && slotCursor < maxStills - 1) slotCursor++;
+        while (scratchSet.has(slotCursor) && slotCursor < maxStills) slotCursor++;
         if (slotCursor >= maxStills) break;
 
         const virtualCue = items[i]
@@ -388,8 +401,15 @@ export async function bakeCueListToMediaPool(cue, theme = {}, runtime = {}, star
 export async function bakeAllCuesToMediaPool(cues = [], theme = {}, runtime = {}) {
     const baked = [];
     let cursor = 0;
+    const customList = runtime?.customTemplates || [];
     for (const cue of cues) {
-        const listRes = await bakeCueListToMediaPool(cue, theme, runtime, cursor);
+        const tpl = customList.find(t => t.id === cue?.templateId) || getBuiltinTemplate(cue?.templateId);
+        if (!canPrebakeCue(cue, tpl).allowed) continue;
+        const cueRuntime = {
+            ...runtime,
+            timer: runtime?.timers?.[cue.id] ?? runtime?.timer ?? null
+        };
+        const listRes = await bakeCueListToMediaPool(cue, theme, cueRuntime, cursor);
         baked.push(...listRes);
         if (listRes.length > 0) cursor = listRes[listRes.length - 1].slotId + 1;
     }

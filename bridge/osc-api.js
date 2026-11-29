@@ -6,7 +6,11 @@
 // =========================================================================
 
 const dgram = require("dgram");
+const path = require("path");
 const { encodeOscPacket, buildFeedbackVariables } = require("./feedback");
+const { isPrivateOrLocalHostname, isLocalAddress, normalizeRemoteAddr } = require("./auth");
+
+const MAX_OSC_TARGETS = 16;
 
 const OSC_EXAMPLES = [
     "/atem/me/1/cut",
@@ -161,11 +165,14 @@ function sendJson(res, statusCode, payload) {
     res.end(JSON.stringify(payload));
 }
 
-function normalizeOscTarget(cfg = {}) {
+function normalizeOscTarget(cfg = {}, { allowExternalTargets = false } = {}) {
     const host = String(cfg.host || "").trim();
     const port = Number(cfg.port);
     if (!host || /\s/.test(host)) {
         return { ok: false, error: "Invalid target host." };
+    }
+    if (!allowExternalTargets && !isPrivateOrLocalHostname(host)) {
+        return { ok: false, error: "Target host must be localhost or a private LAN IP address." };
     }
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
         return { ok: false, error: "Target port must be an integer between 1 and 65535." };
@@ -186,7 +193,7 @@ function normalizeOscTarget(cfg = {}) {
 
 // Manages outbound UDP OSC 1.0 feedback targets (Bitfocus Companion, TouchOSC, etc.).
 // Filters high-frequency '/atem/gfx/timer/*' packets unless target.includeTimers is enabled.
-function createOscFeedbackSender({ addLog, initialTargets = [] } = {}) {
+function createOscFeedbackSender({ addLog, initialTargets = [], allowExternalTargets = false, maxTargets = MAX_OSC_TARGETS } = {}) {
     const logFn = typeof addLog === "function" ? addLog : (() => {});
     const targets = [];
     let sock = null;
@@ -209,12 +216,15 @@ function createOscFeedbackSender({ addLog, initialTargets = [] } = {}) {
     }
 
     function addTarget(cfg = {}) {
-        const res = normalizeOscTarget(cfg);
+        const res = normalizeOscTarget(cfg, { allowExternalTargets });
         if (!res.ok) return res;
         const idx = targets.findIndex(t => t.id === res.target.id || (t.host === res.target.host && t.port === res.target.port));
         if (idx >= 0) {
             targets[idx] = { ...targets[idx], ...res.target };
         } else {
+            if (targets.length >= maxTargets) {
+                return { ok: false, error: `Maximum OSC feedback targets (${maxTargets}) reached.` };
+            }
             targets.push(res.target);
         }
         logFn(`OSC feedback target registered: ${res.target.host}:${res.target.port}${res.target.includeTimers ? " (timers)" : ""}`);
@@ -281,12 +291,30 @@ function createOscFeedbackSender({ addLog, initialTargets = [] } = {}) {
     };
 }
 
+function checkCompanionAuth(req, res, ctx) {
+    if (typeof ctx.authorizeRequest === "function") {
+        const auth = ctx.authorizeRequest(req);
+        if (!auth?.ok) {
+            sendJson(res, auth?.status || 403, { ok: false, error: auth?.error || "Forbidden" });
+            return false;
+        }
+        return true;
+    }
+    if (typeof ctx.isLocalOrLanRequest === "function" && !ctx.isLocalOrLanRequest(req)) {
+        sendJson(res, 403, { ok: false, error: "Forbidden: local or LAN caller required." });
+        return false;
+    }
+    return true;
+}
+
 async function handleCompanionApiRequest(req, res, ctx = {}) {
     let urlObj;
     let pathname = "/";
     try {
         urlObj = new URL(req.url || "/", "http://127.0.0.1");
-        pathname = urlObj.pathname;
+        pathname = typeof ctx.pathname === "string" && ctx.pathname
+            ? ctx.pathname
+            : path.posix.normalize(decodeURIComponent(urlObj.pathname));
     } catch {
         return false;
     }
@@ -296,6 +324,7 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
             sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
             return true;
         }
+        if (!checkCompanionAuth(req, res, ctx)) return true;
         const studio = typeof ctx.getStudioState === "function" ? ctx.getStudioState() : null;
         const atem = typeof ctx.getAtemStatus === "function" ? ctx.getAtemStatus() : { connected: false, ip: "", product: "" };
         sendJson(res, 200, { ok: true, studio, atem });
@@ -307,6 +336,7 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
             sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
             return true;
         }
+        if (!checkCompanionAuth(req, res, ctx)) return true;
         const studio = typeof ctx.getStudioState === "function" ? ctx.getStudioState() : null;
         const atem = typeof ctx.getAtemStatus === "function" ? ctx.getAtemStatus() : { connected: false, ip: "", product: "" };
         const variables = typeof ctx.getFeedbackVariables === "function"
@@ -326,10 +356,7 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
             sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
             return true;
         }
-        if (typeof ctx.isLocalOrLanRequest === "function" && !ctx.isLocalOrLanRequest(req)) {
-            sendJson(res, 403, { ok: false, error: "Forbidden: local or LAN caller required." });
-            return true;
-        }
+        if (!checkCompanionAuth(req, res, ctx)) return true;
         const studio = typeof ctx.getStudioState === "function" ? ctx.getStudioState() : null;
         const atem = typeof ctx.getAtemStatus === "function" ? ctx.getAtemStatus() : { connected: false, ip: "", product: "" };
         const variables = typeof ctx.getFeedbackVariables === "function"
@@ -375,6 +402,7 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
             sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
             return true;
         }
+        if (!checkCompanionAuth(req, res, ctx)) return true;
         sendJson(res, 200, {
             ok: true,
             version: 2,
@@ -396,10 +424,7 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
     }
 
     if (pathname === "/api/osc/targets") {
-        if (typeof ctx.isLocalOrLanRequest === "function" && !ctx.isLocalOrLanRequest(req)) {
-            sendJson(res, 403, { ok: false, error: "Forbidden: local or LAN caller required." });
-            return true;
-        }
+        if (!checkCompanionAuth(req, res, ctx)) return true;
         if (req.method === "GET") {
             const targets = typeof ctx.getOscTargets === "function" ? ctx.getOscTargets() : [];
             sendJson(res, 200, { ok: true, targets });
@@ -450,10 +475,7 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
     }
 
     if (pathname === "/api/gfx/data") {
-        if (typeof ctx.isLocalOrLanRequest === "function" && !ctx.isLocalOrLanRequest(req)) {
-            sendJson(res, 403, { ok: false, error: "Forbidden: local or LAN caller required." });
-            return true;
-        }
+        if (!checkCompanionAuth(req, res, ctx)) return true;
         if (req.method === "GET") {
             const data = typeof ctx.getGfxData === "function" ? ctx.getGfxData() : {};
             sendJson(res, 200, { ok: true, data });
@@ -481,10 +503,7 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
             sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
             return true;
         }
-        if (typeof ctx.isLocalOrLanRequest === "function" && !ctx.isLocalOrLanRequest(req)) {
-            sendJson(res, 403, { ok: false, error: "Forbidden: local or LAN caller required." });
-            return true;
-        }
+        if (!checkCompanionAuth(req, res, ctx)) return true;
 
         const body = typeof ctx.readJsonBody === "function"
             ? await ctx.readJsonBody(req)
@@ -559,12 +578,26 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
     return false;
 }
 
-function startOptionalOscUdpServer({ port, onOscMessage, addLog } = {}) {
+function isOscSourceAllowed(remoteAddress, { allowHosts = null, authEnabled = false, trustLocalhost = true } = {}) {
+    const addr = normalizeRemoteAddr(remoteAddress);
+    if (!addr) return false;
+    if (Array.isArray(allowHosts) && allowHosts.length > 0) {
+        return allowHosts.map(h => normalizeRemoteAddr(h)).includes(addr);
+    }
+    if (!isPrivateOrLocalHostname(addr)) return false;
+    if (authEnabled) {
+        return !!(trustLocalhost && isLocalAddress(addr));
+    }
+    return true;
+}
+
+function startOptionalOscUdpServer({ port, host = "127.0.0.1", allowHosts = null, shouldAccept = null, onOscMessage, addLog } = {}) {
     const numPort = Number(port);
     if (!Number.isFinite(numPort) || numPort <= 0 || numPort > 65535) return null;
 
     const sock = dgram.createSocket("udp4");
     const logFn = typeof addLog === "function" ? addLog : (() => {});
+    const loggedBlocked = new Set();
 
     sock.on("error", (err) => {
         logFn(`OSC UDP listener error on port ${numPort}: ${err?.message || err}`);
@@ -572,6 +605,17 @@ function startOptionalOscUdpServer({ port, onOscMessage, addLog } = {}) {
     });
 
     sock.on("message", (buf, rinfo) => {
+        const allowed = typeof shouldAccept === "function"
+            ? !!shouldAccept(rinfo)
+            : isOscSourceAllowed(rinfo?.address, { allowHosts });
+        if (!allowed) {
+            const src = normalizeRemoteAddr(rinfo?.address || "unknown");
+            if (!loggedBlocked.has(src) && loggedBlocked.size < 20) {
+                loggedBlocked.add(src);
+                logFn(`Blocked unauthorized UDP OSC packet from ${src}`);
+            }
+            return;
+        }
         const msgs = parseOscMessages(buf);
         if (!msgs.length || typeof onOscMessage !== "function") return;
         for (const m of msgs) {
@@ -579,8 +623,9 @@ function startOptionalOscUdpServer({ port, onOscMessage, addLog } = {}) {
         }
     });
 
-    sock.bind(numPort, "0.0.0.0", () => {
-        logFn(`OSC UDP listener active on 0.0.0.0:${numPort}`);
+    const bindHost = host || "127.0.0.1";
+    sock.bind(numPort, bindHost, () => {
+        logFn(`OSC UDP listener active on ${bindHost}:${numPort}`);
     });
 
     return sock;
@@ -588,9 +633,11 @@ function startOptionalOscUdpServer({ port, onOscMessage, addLog } = {}) {
 
 module.exports = {
     OSC_EXAMPLES,
+    MAX_OSC_TARGETS,
     parseOscPacket,
     parseOscMessages,
     handleCompanionApiRequest,
     startOptionalOscUdpServer,
-    createOscFeedbackSender
+    createOscFeedbackSender,
+    isOscSourceAllowed
 };

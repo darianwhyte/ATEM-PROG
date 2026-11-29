@@ -316,6 +316,12 @@ const AtemXml = (() => {
     // =========================================================================
     // 5. OFFICIAL BLACKMAGIC ATEM MACRO <Op> TRANSLATOR (Bidirectional)
     // =========================================================================
+    function finiteNum(v, fb) {
+        if (v === undefined || v === null || v === "") return fb;
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fb;
+    }
+
     function internalOpToAtemOp(op) {
         if (!op || !op.id) return op;
         const me = op.mixEffectBlockIndex;
@@ -351,8 +357,11 @@ const AtemXml = (() => {
             case "TransitionSelection":
                 return { id: "TransitionSource", mixEffectBlockIndex: me ?? "0", source: op.selection || "Background" };
 
-            case "UpstreamKeyerType":
-                return { id: "KeyType", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", type: op.type === "Linear" ? "Luma" : (op.type || "Luma") };
+            case "UpstreamKeyerType": {
+                const rawType = String(op.type || "Luma");
+                const mappedType = rawType === "Linear" ? "Luma" : (/^dve$/i.test(rawType) ? "DVE" : rawType);
+                return { id: "KeyType", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", type: mappedType };
+            }
             case "UpstreamKeyerFillInput":
                 return { id: "KeyFillInput", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", input: toMacroInput(op.source) };
             case "UpstreamKeyerKeyInput":
@@ -392,11 +401,11 @@ const AtemXml = (() => {
             case "UpstreamKeyerChromaHue":
                 return { id: "ChromaKeyHue", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", hue: String(op.sampleHue ?? 180) };
             case "UpstreamKeyerChromaSaturation":
-                return { id: "ChromaKeyGain", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", gain: String(Math.round((Number(op.sampleSaturation) || 500) / 10)) };
+                return { id: "ChromaKeyGain", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", gain: String(Math.round(finiteNum(op.sampleSaturation, 500) / 10)) };
             case "UpstreamKeyerPatternStyle":
                 return { id: "PatternKeyPattern", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", pattern: internalPatternToAtem(op.pattern) };
             case "UpstreamKeyerPatternSize":
-                return { id: "PatternKeySize", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", size: String(Math.round((Number(op.size) || 5000) / 100)) };
+                return { id: "PatternKeySize", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", size: String(Math.round(finiteNum(op.size, 5000) / 100)) };
             case "UpstreamKeyerPatternSoftness":
                 return { id: "PatternKeySoftness", mixEffectBlockIndex: me ?? "0", keyIndex: key ?? "0", softness: String(Math.round((Number(op.softness) || 0) / 100)) };
             case "UpstreamKeyerPatternXPosition":
@@ -423,9 +432,9 @@ const AtemXml = (() => {
             case "SuperSourceArtPremultiplied":
                 return { id: "SuperSourceV2ArtPreMultiply", superSource: ss ?? "0", preMultiply: op.premultiplied };
             case "SuperSourceArtClip":
-                return { id: "SuperSourceV2ArtClip", superSource: ss ?? "0", clip: String(Math.round((Number(op.clip) || 500) / 10)) };
+                return { id: "SuperSourceV2ArtClip", superSource: ss ?? "0", clip: String(Math.round(finiteNum(op.clip, 500) / 10)) };
             case "SuperSourceArtGain":
-                return { id: "SuperSourceV2ArtGain", superSource: ss ?? "0", gain: String(Math.round((Number(op.gain) || 500) / 10)) };
+                return { id: "SuperSourceV2ArtGain", superSource: ss ?? "0", gain: String(Math.round(finiteNum(op.gain, 500) / 10)) };
             case "SuperSourceArtInvert":
                 return { id: "SuperSourceV2ArtInvert", superSource: ss ?? "0", invert: op.invert };
             case "SuperSourceBoxEnabled":
@@ -464,9 +473,9 @@ const AtemXml = (() => {
             case "DownstreamKeyerPremultiplied":
                 return { id: "DownstreamKeyPreMultiply", keyIndex: dsk ?? "0", preMultiply: op.premultiplied };
             case "DownstreamKeyerClip":
-                return { id: "DownstreamKeyClip", keyIndex: dsk ?? "0", clip: String(Math.round((Number(op.clip) || 500) / 10)) };
+                return { id: "DownstreamKeyClip", keyIndex: dsk ?? "0", clip: String(Math.round(finiteNum(op.clip, 500) / 10)) };
             case "DownstreamKeyerGain":
-                return { id: "DownstreamKeyGain", keyIndex: dsk ?? "0", gain: String(Math.round((Number(op.gain) || 500) / 10)) };
+                return { id: "DownstreamKeyGain", keyIndex: dsk ?? "0", gain: String(Math.round(finiteNum(op.gain, 500) / 10)) };
             case "DownstreamKeyerInvert":
                 return { id: "DownstreamKeyInvert", keyIndex: dsk ?? "0", invert: op.invert };
             case "DownstreamKeyerMaskEnabled":
@@ -543,9 +552,9 @@ const AtemXml = (() => {
             case "KeyMaskRight":
                 return { id: "UpstreamKeyerMaskRight", mixEffectBlockIndex: me, upstreamKeyerIndex: key, right: String(atemMaskToInternal("right", op.right)) };
             case "LumaKeyClip":
-                return { id: "UpstreamKeyerLumaClip", mixEffectBlockIndex: me, upstreamKeyerIndex: key, clip: String(Math.round((Number(op.clip) || 50) * 10)) };
+                return { id: "UpstreamKeyerLumaClip", mixEffectBlockIndex: me, upstreamKeyerIndex: key, clip: String(Math.round(finiteNum(op.clip, 50) * 10)) };
             case "LumaKeyGain":
-                return { id: "UpstreamKeyerLumaGain", mixEffectBlockIndex: me, upstreamKeyerIndex: key, gain: String(Math.round((Number(op.gain) || 50) * 10)) };
+                return { id: "UpstreamKeyerLumaGain", mixEffectBlockIndex: me, upstreamKeyerIndex: key, gain: String(Math.round(finiteNum(op.gain, 50) * 10)) };
             case "LumaKeyInvert":
                 return { id: "UpstreamKeyerLumaInvert", mixEffectBlockIndex: me, upstreamKeyerIndex: key, invert: op.invert };
             case "LumaKeyPreMultiply":
@@ -553,11 +562,11 @@ const AtemXml = (() => {
             case "ChromaKeyHue":
                 return { id: "UpstreamKeyerChromaHue", mixEffectBlockIndex: me, upstreamKeyerIndex: key, sampleHue: String(op.hue ?? 180) };
             case "ChromaKeyGain":
-                return { id: "UpstreamKeyerChromaSaturation", mixEffectBlockIndex: me, upstreamKeyerIndex: key, sampleSaturation: String(Math.round((Number(op.gain) || 50) * 10)) };
+                return { id: "UpstreamKeyerChromaSaturation", mixEffectBlockIndex: me, upstreamKeyerIndex: key, sampleSaturation: String(Math.round(finiteNum(op.gain, 50) * 10)) };
             case "PatternKeyPattern":
                 return { id: "UpstreamKeyerPatternStyle", mixEffectBlockIndex: me, upstreamKeyerIndex: key, pattern: atemPatternToInternal(op.pattern) };
             case "PatternKeySize":
-                return { id: "UpstreamKeyerPatternSize", mixEffectBlockIndex: me, upstreamKeyerIndex: key, size: String(Math.round((Number(op.size) || 50) * 100)) };
+                return { id: "UpstreamKeyerPatternSize", mixEffectBlockIndex: me, upstreamKeyerIndex: key, size: String(Math.round(finiteNum(op.size, 50) * 100)) };
             case "PatternKeySoftness":
                 return { id: "UpstreamKeyerPatternSoftness", mixEffectBlockIndex: me, upstreamKeyerIndex: key, softness: String(Math.round((Number(op.softness) || 0) * 100)) };
             case "PatternKeyXPosition":
@@ -584,9 +593,9 @@ const AtemXml = (() => {
             case "SuperSourceV2ArtPreMultiply":
                 return { id: "SuperSourceArtPremultiplied", superSourceIndex: ss, premultiplied: op.preMultiply };
             case "SuperSourceV2ArtClip":
-                return { id: "SuperSourceArtClip", superSourceIndex: ss, clip: String(Math.round((Number(op.clip) || 50) * 10)) };
+                return { id: "SuperSourceArtClip", superSourceIndex: ss, clip: String(Math.round(finiteNum(op.clip, 50) * 10)) };
             case "SuperSourceV2ArtGain":
-                return { id: "SuperSourceArtGain", superSourceIndex: ss, gain: String(Math.round((Number(op.gain) || 50) * 10)) };
+                return { id: "SuperSourceArtGain", superSourceIndex: ss, gain: String(Math.round(finiteNum(op.gain, 50) * 10)) };
             case "SuperSourceV2ArtInvert":
                 return { id: "SuperSourceArtInvert", superSourceIndex: ss, invert: op.invert };
             case "SuperSourceV2BoxEnable":
@@ -625,9 +634,9 @@ const AtemXml = (() => {
             case "DownstreamKeyPreMultiply":
                 return { id: "DownstreamKeyerPremultiplied", downstreamKeyerIndex: dsk, premultiplied: op.preMultiply };
             case "DownstreamKeyClip":
-                return { id: "DownstreamKeyerClip", downstreamKeyerIndex: dsk, clip: String(Math.round((Number(op.clip) || 50) * 10)) };
+                return { id: "DownstreamKeyerClip", downstreamKeyerIndex: dsk, clip: String(Math.round(finiteNum(op.clip, 50) * 10)) };
             case "DownstreamKeyGain":
-                return { id: "DownstreamKeyerGain", downstreamKeyerIndex: dsk, gain: String(Math.round((Number(op.gain) || 50) * 10)) };
+                return { id: "DownstreamKeyerGain", downstreamKeyerIndex: dsk, gain: String(Math.round(finiteNum(op.gain, 50) * 10)) };
             case "DownstreamKeyInvert":
                 return { id: "DownstreamKeyerInvert", downstreamKeyerIndex: dsk, invert: op.invert };
             case "DownstreamKeyMaskEnable":

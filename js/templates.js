@@ -111,6 +111,9 @@ const ShowTemplates = (() => {
         if (opts.animate && typeof SwitcherEngine !== "undefined" && typeof SwitcherEngine.animateSuperSourceTo === "function") {
             return SwitcherEngine.animateSuperSourceTo(ws, preset.boxes, opts);
         }
+        if (typeof SwitcherEngine !== "undefined" && typeof SwitcherEngine.cancelSuperSourceAnimation === "function") {
+            SwitcherEngine.cancelSuperSourceAnimation(ws.resourceId);
+        }
         preset.boxes.forEach((cfg, idx) => {
             const box = ws.data?.boxes?.[idx];
             if (!box) return;
@@ -439,6 +442,11 @@ const ShowTemplates = (() => {
         }
 
         buildSources();
+        if (typeof isWorkspaceAvailable === "function" && typeof getActiveWorkspace === "function" && !isWorkspaceAvailable(getActiveWorkspace())) {
+            state.activeWorkspaceId = 0;
+            state.activeLayerId = -1;
+            state.activeLayerGroup = null;
+        }
         if (typeof HistoryManager !== "undefined") HistoryManager.reset(true);
         if (typeof StateStorage !== "undefined") StateStorage.saveNow();
         if (typeof SwitcherEngine !== "undefined") SwitcherEngine.notify("templateApplied", true);

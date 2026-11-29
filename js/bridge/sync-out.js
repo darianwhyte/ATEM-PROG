@@ -32,6 +32,91 @@ export async function imageUrlToRgbaBase64(url, width, height) {
     return uint8ToBase64(rgba);
 }
 
+export function waitForVideoFrameReady(vid, { timeoutMs = 3000 } = {}) {
+    if (!vid.seeking && (vid.readyState ?? 0) >= 2) {
+        return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+        let timer = null;
+        const cleanup = () => {
+            if (timer) clearTimeout(timer);
+            vid.removeEventListener?.("loadeddata", onReady);
+            vid.removeEventListener?.("canplay", onReady);
+            vid.removeEventListener?.("error", onError);
+        };
+        const onReady = () => {
+            if (!vid.seeking && (vid.readyState ?? 0) >= 2) {
+                cleanup();
+                resolve();
+            }
+        };
+        const onError = () => {
+            cleanup();
+            reject(new Error("Video decode failed"));
+        };
+        timer = setTimeout(() => {
+            cleanup();
+            if (!vid.seeking && (vid.readyState ?? 0) >= 2) resolve();
+            else reject(new Error("Video frame not ready before timeout"));
+        }, timeoutMs);
+        vid.addEventListener?.("loadeddata", onReady);
+        vid.addEventListener?.("canplay", onReady);
+        vid.addEventListener?.("error", onError);
+    });
+}
+
+export async function seekVideoToTime(vid, targetTime, { timeoutMs = 2000, toleranceSec = 0.05 } = {}) {
+    await waitForVideoFrameReady(vid, { timeoutMs });
+    const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : null;
+    const clamped = dur !== null ? Math.max(0, Math.min(dur, targetTime)) : Math.max(0, targetTime);
+    const isFrameReadyAtTarget = () =>
+        !vid.seeking && (vid.readyState ?? 0) >= 2 && Math.abs((vid.currentTime ?? 0) - clamped) <= toleranceSec;
+
+    if (Math.abs((vid.currentTime ?? 0) - clamped) <= 0.001 && !vid.seeking && (vid.readyState ?? 0) >= 2) {
+        return;
+    }
+
+    await new Promise((resolve, reject) => {
+        let sawSeeked = false;
+        let timer = null;
+        const cleanup = () => {
+            if (timer) clearTimeout(timer);
+            vid.removeEventListener?.("seeked", onSeeked);
+            vid.removeEventListener?.("loadeddata", onReady);
+            vid.removeEventListener?.("canplay", onReady);
+            vid.removeEventListener?.("error", onError);
+        };
+        const onSeeked = () => {
+            sawSeeked = true;
+            if (isFrameReadyAtTarget()) {
+                cleanup();
+                resolve();
+            }
+        };
+        const onReady = () => {
+            if (sawSeeked && isFrameReadyAtTarget()) {
+                cleanup();
+                resolve();
+            }
+        };
+        const onError = () => {
+            cleanup();
+            reject(new Error("Video seek failed"));
+        };
+        timer = setTimeout(() => {
+            cleanup();
+            if (sawSeeked && isFrameReadyAtTarget()) resolve();
+            else reject(new Error(`Video seek to ${clamped.toFixed(3)}s did not complete with a ready frame`));
+        }, timeoutMs);
+
+        vid.addEventListener?.("seeked", onSeeked);
+        vid.addEventListener?.("loadeddata", onReady);
+        vid.addEventListener?.("canplay", onReady);
+        vid.addEventListener?.("error", onError);
+        vid.currentTime = clamped;
+    });
+}
+
 export async function uploadMediaToAtem({ stills, clips } = {}, ctx = {}) {
     const emit = ctx.emit || (() => {});
     const send = ctx.send || (() => false);
@@ -63,32 +148,40 @@ export async function uploadMediaToAtem({ stills, clips } = {}, ctx = {}) {
         for (let ci = 0; ci < wanted.length; ci++) {
             const item = wanted[ci];
             const clipSlot = Number.isFinite(item._hardwareClipIndex) ? item._hardwareClipIndex : ci;
+            const vid = document.createElement("video");
             try {
-                const vid = document.createElement("video");
+                vid.preload = "auto";
+                vid.crossOrigin = "anonymous";
                 vid.muted = true;
                 vid.playsInline = true;
                 vid.src = item.url;
-                await new Promise((resolve, reject) => {
-                    vid.onloadedmetadata = resolve;
-                    vid.onerror = () => reject(new Error("Video decode failed"));
-                });
+                await waitForVideoFrameReady(vid);
                 const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 1;
-                const maxFrames = Math.min(45, Math.max(1, Math.round(Math.min(dur, 1.5) * 30)));
+                const clipSpan = Math.min(dur, 1.5);
+                const maxSeekTime = (clipSpan >= dur && dur > 0.02) ? Math.max(0, dur - 0.01) : clipSpan;
+                const maxFrames = Math.min(45, Math.max(1, Math.round(clipSpan * 30)));
                 const canvas = document.createElement("canvas");
                 canvas.width = w;
                 canvas.height = h;
                 const c2d = canvas.getContext("2d");
-                send({ cmd: "uploadClipStart", clipIndex: clipSlot, name: item.name || `Clip ${clipSlot + 1}` });
                 for (let f = 0; f < maxFrames; f++) {
-                    vid.currentTime = maxFrames > 1 ? (f / (maxFrames - 1)) * Math.min(dur, 1.5) : 0;
-                    await new Promise(r => { vid.onseeked = r; setTimeout(r, 80); });
+                    const targetTime = maxFrames > 1 ? (f / (maxFrames - 1)) * maxSeekTime : 0;
+                    await seekVideoToTime(vid, targetTime);
                     c2d.drawImage(vid, 0, 0, w, h);
                     const rgbaBase64 = uint8ToBase64(c2d.getImageData(0, 0, w, h).data);
+                    if (f === 0) {
+                        send({ cmd: "uploadClipStart", clipIndex: clipSlot, name: item.name || `Clip ${clipSlot + 1}` });
+                    }
                     send({ cmd: "uploadClipFrame", clipIndex: clipSlot, rgbaBase64 });
                 }
                 send({ cmd: "uploadClipFinish", clipIndex: clipSlot });
                 uploaded++;
-            } catch {}
+            } catch (err) {
+                emit({ error: `Failed to decode/upload clip "${item.name || `Clip ${clipSlot + 1}`}": ${err?.message || err}` });
+            } finally {
+                vid.removeAttribute("src");
+                vid.load?.();
+            }
         }
     }
     return uploaded;
@@ -193,7 +286,7 @@ export function pushConfig(
                     previewTransition: !!w.data.previewTransition,
                     nextSelection: sel,
                     transitionParams: {
-                        dipInput: AtemXml.sourceIdToAtemNumeric(tp.dipSource || "color1"),
+                        dipInput: AtemXml.sourceIdToAtemNumeric(tp.dipSource ?? "color1"),
                         wipePattern: tp.wipePattern || "LeftToRightBar",
                         wipeReverse: !!tp.wipeReverse,
                         dveEffect: tp.dveEffect || "PushRight",
@@ -344,7 +437,7 @@ export function bindEngineOutboundSync(ctx = {}) {
                 send({
                     cmd: "setTransitionParam",
                     me: meIdx,
-                    dipInput: AtemXml.sourceIdToAtemNumeric(tp.dipSource || "color1"),
+                    dipInput: AtemXml.sourceIdToAtemNumeric(tp.dipSource ?? "color1"),
                     wipePattern: tp.wipePattern || "LeftToRightBar",
                     wipeReverse: !!tp.wipeReverse,
                     dveEffect: tp.dveEffect || "PushRight",

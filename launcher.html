@@ -107,9 +107,20 @@
             <span class="section-label">Network Access (iPads, Phones & Secondary PCs)</span>
             <span class="badge cyan" id="lanBadge">LAN Active</span>
         </div>
+        <div class="field-row" style="justify-content:space-between; flex-wrap:wrap; gap:8px; padding:7px 10px; border-radius:var(--radius-sm); background:var(--bg-elevated); border:1px solid var(--border);">
+            <label class="check-row" style="font-size:12px;">
+                <input type="checkbox" id="chkLanAuth">
+                <span><strong>Require LAN Access Token</strong> <span class="muted">(localhost auto-trusted)</span></span>
+            </label>
+            <div class="field-row" id="lanTokenRow" style="display:none; gap:6px; flex:1; min-width:210px;">
+                <input type="text" id="txtLanToken" readonly class="mono" style="flex:1; font-size:11px; padding:4px 7px;" aria-label="LAN Access Token">
+                <button class="btn btn-xs" id="btnCopyToken">Copy</button>
+                <button class="btn btn-xs" id="btnRegenToken" title="Generate a new token and revoke old LAN sessions">↻ New</button>
+            </div>
+        </div>
         <div id="lanUrlList" style="display:flex; flex-direction:column; gap:7px;"></div>
         <div class="muted" style="font-size:11px;">
-            Open the <strong>Touch Remote</strong> URL on any iPad or phone on the same Wi-Fi/LAN for instant switching, Aux routing, Macro pads, or wireless Camera Tally mode.
+            Open the <strong>Touch Remote</strong> URL on any iPad or phone on the same Wi-Fi/LAN for instant switching, Aux routing, Macro pads, or wireless Camera Tally mode. When LAN Token Auth is enabled, copied LAN URLs include a <code>#token=</code> fragment (exchanged for an <code>HttpOnly</code> cookie and stripped from the URL bar).
         </div>
     </div>
 
@@ -140,7 +151,8 @@
 
 <script>
     const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
-    const ws = new WebSocket(`${wsProto}//${location.host}`);
+    let ws = null;
+    let wsRetryTimer = null;
     let statusData = null;
 
     function esc(val) {
@@ -168,6 +180,15 @@
     async function pollStatus() {
         try {
             const resp = await fetch("/api/status");
+            if (!resp.ok) {
+                if (resp.status === 401 || resp.status === 403) {
+                    document.getElementById("svcBadge").textContent = "● Auth Required";
+                    document.getElementById("svcBadge").className = "badge red";
+                    document.getElementById("svcMeta").textContent = "Authentication required for /api/status";
+                    return;
+                }
+                throw new Error(`HTTP ${resp.status}`);
+            }
             const data = await resp.json();
             statusData = data;
             document.getElementById("svcBadge").textContent = "● Running";
@@ -175,6 +196,15 @@
             document.getElementById("svcMeta").textContent = `Port ${data.port} · Uptime ${fmtUptime(data.uptimeSec)}`;
             document.getElementById("clientsBadge").textContent = `${data.clients} Active Client${data.clients === 1 ? "" : "s"}`;
             document.getElementById("lanBadge").textContent = data.lanEnabled ? "LAN Active (0.0.0.0)" : "Localhost Only";
+
+            if (data.auth) {
+                const chk = document.getElementById("chkLanAuth");
+                const tokRow = document.getElementById("lanTokenRow");
+                const tokInp = document.getElementById("txtLanToken");
+                if (chk) chk.checked = !!data.auth.enabled;
+                if (tokRow) tokRow.style.display = (data.auth.enabled && data.auth.token) ? "flex" : "none";
+                if (tokInp && data.auth.token) tokInp.value = data.auth.token;
+            }
 
             const atemBadge = document.getElementById("atemBadge");
             if (data.atem?.connected) {
@@ -231,31 +261,68 @@
         }
     }
 
-    ws.addEventListener("message", (ev) => {
+    function connectLauncherWs() {
+        if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+        if (ws) {
+            const old = ws;
+            ws = null;
+            try { old.close(); } catch {}
+        }
+        let sock;
         try {
-            const msg = JSON.parse(ev.data);
-            if (msg.type === "discovered") {
-                const box = document.getElementById("discoveredBox");
-                if (!msg.devices?.length) {
-                    box.innerHTML = `<div class="muted" style="font-size:11px;">No ATEMs advertised via mDNS — enter IP manually.</div>`;
-                } else {
-                    box.innerHTML = msg.devices.map(d => `
-                        <div class="url-row">
-                            <span><strong>${esc(d.name)}</strong> <span class="mono muted">${esc(d.ip)}</span></span>
-                            <button class="btn btn-xs btn-primary" data-connect-ip="${esc(d.ip)}">Connect</button>
-                        </div>
-                    `).join("");
-                    box.querySelectorAll("[data-connect-ip]").forEach(btn => {
-                        btn.addEventListener("click", () => connectIp(btn.dataset.connectIp));
-                    });
+            sock = new WebSocket(`${wsProto}//${location.host}`);
+            ws = sock;
+        } catch {
+            wsRetryTimer = setTimeout(connectLauncherWs, 2000);
+            return;
+        }
+        sock.addEventListener("message", (ev) => {
+            if (sock !== ws) return;
+            try {
+                const msg = JSON.parse(ev.data);
+                if (msg.type === "discovered") {
+                    const box = document.getElementById("discoveredBox");
+                    if (!msg.devices?.length) {
+                        box.innerHTML = `<div class="muted" style="font-size:11px;">No ATEMs advertised via mDNS — enter IP manually.</div>`;
+                    } else {
+                        box.innerHTML = msg.devices.map(d => `
+                            <div class="url-row">
+                                <span><strong>${esc(d.name)}</strong> <span class="mono muted">${esc(d.ip)}</span></span>
+                                <button class="btn btn-xs btn-primary" data-connect-ip="${esc(d.ip)}">Connect</button>
+                            </div>
+                        `).join("");
+                        box.querySelectorAll("[data-connect-ip]").forEach(btn => {
+                            btn.addEventListener("click", () => connectIp(btn.dataset.connectIp));
+                        });
+                    }
                 }
+            } catch {}
+        });
+        sock.addEventListener("close", () => {
+            if (sock !== ws) return;
+            ws = null;
+            if (!wsRetryTimer) {
+                wsRetryTimer = setTimeout(() => {
+                    wsRetryTimer = null;
+                    connectLauncherWs();
+                }, 2000);
             }
-        } catch {}
-    });
+        });
+    }
+    connectLauncherWs();
+
+    function sendWsCommand(payload) {
+        if (ws && ws.readyState === 1) {
+            ws.send(JSON.stringify(payload));
+            return true;
+        }
+        connectLauncherWs();
+        return false;
+    }
 
     function connectIp(ip) {
         document.getElementById("txtIp").value = ip;
-        if (ws.readyState === 1) ws.send(JSON.stringify({ cmd: "connect", ip }));
+        sendWsCommand({ cmd: "connect", ip });
     }
 
     const STARTUP_KEY = "atem_prog_launcher_startup_v1";
@@ -314,15 +381,41 @@
         }
     });
     document.getElementById("btnScanLan").addEventListener("click", () => {
-        if (ws.readyState === 1) ws.send(JSON.stringify({ cmd: "discover" }));
+        sendWsCommand({ cmd: "discover" });
     });
     document.getElementById("btnConnectIp").addEventListener("click", () => {
         connectIp(document.getElementById("txtIp").value.trim());
     });
+    async function updateLanAuth(body) {
+        try {
+            await fetch("/api/auth", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(body)
+            });
+            await pollStatus();
+        } catch {}
+    }
+    document.getElementById("chkLanAuth")?.addEventListener("change", (e) => {
+        updateLanAuth({ enabled: e.target.checked });
+    });
+    document.getElementById("btnCopyToken")?.addEventListener("click", () => {
+        const val = document.getElementById("txtLanToken")?.value || "";
+        if (val) copyText(val, document.getElementById("btnCopyToken"));
+    });
+    document.getElementById("btnRegenToken")?.addEventListener("click", () => {
+        updateLanAuth({ enabled: true, regenerate: true });
+    });
     document.getElementById("btnHideWindow").addEventListener("click", () => window.close());
     document.getElementById("btnStopServer").addEventListener("click", async () => {
         if (!confirm("Stop the ATEM-PROG background server & disconnect all LAN clients?")) return;
-        try { await fetch("/api/shutdown", { method: "POST" }); } catch {}
+        try {
+            await fetch("/api/shutdown", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: "{}"
+            });
+        } catch {}
         window.close();
     });
 

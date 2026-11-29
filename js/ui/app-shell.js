@@ -589,14 +589,12 @@ const AppUI = (() => {
             }
 
             // Custom macro hotkeys
-            if (typeof MacroEngine !== "undefined" && Array.isArray(state.macros)) {
+            if (typeof MacroEngine !== "undefined" && Array.isArray(state.macros) && !["Control", "Alt", "Shift", "Meta"].includes(e.key)) {
                 const parts = [];
                 if (e.ctrlKey) parts.push("Ctrl");
                 if (e.altKey) parts.push("Alt");
                 if (e.shiftKey) parts.push("Shift");
-                if (!["Control", "Alt", "Shift", "Meta"].includes(e.key)) {
-                    parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
-                }
+                parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
                 const combo = parts.join("+");
                 if (combo && parts.length >= 2) {
                     const idx = state.macros.findIndex(m => m?.hotkey && m.hotkey.toLowerCase() === combo.toLowerCase());
@@ -646,6 +644,9 @@ const AppUI = (() => {
         hasSavedOnBoot = typeof StateStorage !== "undefined" ? StateStorage.restoreConfigSync() : false;
         buildSources();
         initialiseResources();
+        if (typeof GfxEngine !== "undefined" && typeof GfxEngine.resumeBackgroundLoops === "function") {
+            GfxEngine.resumeBackgroundLoops();
+        }
 
         // Initialize core services
         if (typeof HistoryManager !== "undefined") HistoryManager.init();
@@ -662,7 +663,7 @@ const AppUI = (() => {
                 renderHeader();
                 if (ev.notice) toast(ev.notice, "ok");
                 if (ev.error) toast(ev.error, "err");
-                if (activeView === "start") ViewStart.render(document.getElementById("appViewport"), { hasSavedOnBoot });
+                if (activeView === "start" && !isTextFocused()) ViewStart.render(document.getElementById("appViewport"), { hasSavedOnBoot });
                 if (typeof OverlaysUI !== "undefined" && OverlaysUI.isOpen()) OverlaysUI.syncStatus();
             });
         }

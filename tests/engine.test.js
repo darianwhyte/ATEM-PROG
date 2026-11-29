@@ -931,6 +931,72 @@ const AtemTestSuite = (() => {
                         assertEqual(state.gfx.output.fadeOutDurationMs, 1400, "Restored Path A fade duration");
                         assertEqual(state.gfx.cues[0].items.length, 3, "Restored GFX cue Data List items");
                     }
+                },
+                {
+                    name: "Batch 2 regressions: MP Slot 0, concurrent M/E Auto & PREV TRANS, Recorder triggers/multi-DSK, StopPlayback & XML zeros",
+                    async fn() {
+                        // 1. Media Player Slot 0 (id === 0) resolves cleanly
+                        resetFreshState("ATEM 2 M/E Constellation HD");
+                        state.media = [{ id: 0, name: "Logo.png", url: "data:image/png;base64,AA==" }];
+                        state.mediaPlayers[0].mediaId = 0;
+                        assertEqual(getMediaPlayerAsset(1)?.id, 0, "getMediaPlayerAsset(1) returns Media Pool Slot id 0");
+
+                        // 2. Concurrent multi-M/E Auto transitions + PREV TRANS follower isolation
+                        const me0 = state.workspaces.find(w => w.type === "me" && w.resourceId === 0);
+                        const me1 = state.workspaces.find(w => w.type === "me" && w.resourceId === 1);
+                        me0.data.transitionRate = 2;
+                        me1.data.transitionRate = 2;
+                        const [r0, r1] = await Promise.all([
+                            SwitcherEngine.performTransitionAuto(0),
+                            SwitcherEngine.performTransitionAuto(1)
+                        ]);
+                        assert(r0 === true && r1 === true, "Concurrent performTransitionAuto succeeds across M/E 1 and M/E 2");
+
+                        me0.data.previewTransition = true;
+                        state.busFollowRules = [{ id: "r1", enabled: true, leadType: "me", leadIndex: 0, followerType: "me", followerIndex: 1, substitutions: {} }];
+                        me1.data.transitionProgress = 0;
+                        const autoPrevPromise = SwitcherEngine.performTransitionAuto(0);
+                        assertEqual(me1.data.transitionProgress, 0, "PREV TRANS AUTO does not drive follower M/E live");
+                        await autoPrevPromise;
+                        me0.data.previewTransition = false;
+                        state.busFollowRules = [];
+
+                        // 3. MacroRecorder records repeated triggers & separates multi-DSK ops
+                        MacroRecorder.startRecording(0, "Trigger Test");
+                        SwitcherEngine.performTransitionCut(0, { record: true, emit: false });
+                        SwitcherEngine.performTransitionCut(0, { record: true, emit: false });
+                        SwitcherEngine.setDSKEnabled(0, true);
+                        SwitcherEngine.setDSKEnabled(1, true);
+                        const recMacro = MacroRecorder.stopRecording();
+                        const recOps = recMacro?.ops || [];
+                        assertEqual(recOps.filter(o => o.id === "TransitionCut").length, 2, "Repeated TransitionCut triggers are all recorded");
+                        const dskOps = recOps.filter(o => o.id === "DownstreamKeyerOnAir");
+                        assertEqual(dskOps.length, 2, "DSK 1 and DSK 2 ops are not coalesced together");
+
+                        // 4. MacroPlayer.stopPlayback cancels MacroSleep immediately
+                        state.macros[5] = {
+                            name: "Long Sleep",
+                            description: "",
+                            ops: [{ id: "MacroSleep", frames: "300" }]
+                        };
+                        const playPromise = MacroPlayer.playMacro(5, { mode: "sandbox", speed: 1 });
+                        MacroPlayer.stopPlayback();
+                        const completedNormally = await playPromise;
+                        assertEqual(completedNormally, false, "stopPlayback aborted sleeping macro");
+                        assertEqual(MacroPlayer.isPlaying, false, "MacroPlayer.isPlaying clears immediately after stopPlayback");
+
+                        // 5. AtemXml zero-value preservation & DVE KeyType casing
+                        const zeroClip = AtemXml.internalOpToAtemOp({ id: "DownstreamKeyerClip", downstreamKeyerIndex: "0", clip: "0" });
+                        assertEqual(zeroClip.clip, "0", "DSK clip=0 exports as 0 (not 50)");
+                        const roundClip = AtemXml.atemOpToInternalOp({ id: "DownstreamKeyClip", keyIndex: "0", clip: "0" });
+                        assertEqual(roundClip.clip, "0", "DSK clip=0 imports as 0 (not 500)");
+                        const dveTypeOp = AtemXml.internalOpToAtemOp({ id: "UpstreamKeyerType", mixEffectBlockIndex: "0", upstreamKeyerIndex: "0", type: "Dve" });
+                        assertEqual(dveTypeOp.type, "DVE", "UpstreamKeyerType normalizes Dve -> DVE");
+
+                        // 6. compileXml with empty options object {} still emits full sections
+                        const fullXml = await compileXml("empty_opts_test", {});
+                        assert(fullXml.includes("<MixEffectBlocks>") && fullXml.includes("<MediaPool>"), "compileXml(..., {}) uses default full options");
+                    }
                 }
             ]
         }

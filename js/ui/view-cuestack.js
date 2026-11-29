@@ -23,9 +23,8 @@ const ViewCueStack = (() => {
         return standbyCue || null;
     }
 
-    function getAllSources() {
-        const me0 = state?.workspaces?.find(w => w.type === "me" && w.resourceId === 0);
-        const list = typeof getSourcesForDestination === "function" ? getSourcesForDestination("me", me0) : (state?.sources || []);
+    function getSourcesFor(destType = "me", ws = null) {
+        const list = typeof getSourcesForDestination === "function" ? getSourcesForDestination(destType, ws) : (state?.sources || []);
         return (list || []).map(s => ({
             id: s.id,
             label: `${typeof getSourceShortName === "function" ? getSourceShortName(s.id) : s.id} · ${typeof getSourceDisplayName === "function" ? getSourceDisplayName(s.id) : s.id}`
@@ -43,7 +42,7 @@ const ViewCueStack = (() => {
             case "me.ftb": return { type: "me.ftb", me: 0 };
             case "dsk.setOnAir": return { type: "dsk.setOnAir", dsk: 0, enabled: true };
             case "dsk.auto": return { type: "dsk.auto", dsk: 0 };
-            case "aux.setSource": return { type: "aux.setSource", aux: 1, source: "me1Program" };
+            case "aux.setSource": return { type: "aux.setSource", aux: 1, source: "me1" };
             case "ss.applyPreset": return { type: "ss.applyPreset", ss: 0, presetId: ssPreset, animate: true };
             case "macro.run": return { type: "macro.run", index: 0 };
             case "gfx.take": return { type: "gfx.take", cueId: gfxCueId };
@@ -64,7 +63,6 @@ const ViewCueStack = (() => {
 
     function renderActionParamsHtml(act, idx) {
         const t = act?.type || "";
-        const sources = getAllSources();
         const meCount = Math.max(1, getProfile()?.me || 1);
         const auxCount = Math.max(1, getProfile()?.assignableOutputs || 1);
         const dskCount = Math.max(1, getProfile()?.downstreamKeyers || 1);
@@ -79,11 +77,13 @@ const ViewCueStack = (() => {
         ` : "";
 
         if (t === "me.setProgram" || t === "me.setPreview") {
+            const targetMeWs = state?.workspaces?.find(w => w.type === "me" && w.resourceId === Number(act.me ?? 0)) || null;
+            const meSources = getSourcesFor("me", targetMeWs);
             return `
                 <div class="field-row" style="gap:6px;">
                     ${meSel}
                     <select data-cs-act-param="${idx}:source:str" style="flex:1;">
-                        ${sources.map(s => `<option value="${esc(s.id)}" ${act.source === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
+                        ${meSources.map(s => `<option value="${esc(s.id)}" ${act.source === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
                     </select>
                 </div>
             `;
@@ -107,13 +107,14 @@ const ViewCueStack = (() => {
             `;
         }
         if (t === "aux.setSource") {
+            const auxSources = getSourcesFor("output");
             return `
                 <div class="field-row" style="gap:6px;">
                     <select data-cs-act-param="${idx}:aux:num" style="width:82px;">
                         ${Array.from({ length: auxCount }, (_, i) => `<option value="${i + 1}" ${Number(act.aux ?? 1) === (i + 1) ? "selected" : ""}>AUX ${i + 1}</option>`).join("")}
                     </select>
                     <select data-cs-act-param="${idx}:source:str" style="flex:1;">
-                        ${sources.map(s => `<option value="${esc(s.id)}" ${act.source === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
+                        ${auxSources.map(s => `<option value="${esc(s.id)}" ${act.source === s.id ? "selected" : ""}>${esc(s.label)}</option>`).join("")}
                     </select>
                 </div>
             `;

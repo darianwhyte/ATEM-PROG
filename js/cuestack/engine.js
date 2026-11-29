@@ -8,7 +8,22 @@ import { AtemActions } from "../core/actions.js";
 
 const _listeners = new Set();
 let _fireAbortToken = 0;
+let _activeWaitTimer = null;
+let _activeWaitResolve = null;
 let _seq = 1;
+
+function abortInFlightWait() {
+    _fireAbortToken++;
+    if (_activeWaitTimer !== null) {
+        clearTimeout(_activeWaitTimer);
+        _activeWaitTimer = null;
+    }
+    if (_activeWaitResolve) {
+        const res = _activeWaitResolve;
+        _activeWaitResolve = null;
+        res();
+    }
+}
 
 export const CUE_COLORS = [
     "#0ea5e9", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#ec4899", "#64748b"
@@ -200,6 +215,7 @@ function deleteCue(cueId) {
     const cs = ensureState();
     const idx = getCueIndex(cueId);
     if (idx < 0) return false;
+    abortInFlightWait();
     cs.cues.splice(idx, 1);
     if (!cs.cues.length) {
         cs.activeIndex = -1;
@@ -315,7 +331,8 @@ async function fireCue(cueIdOrIndex) {
     const idx = getCueIndex(cueIdOrIndex);
     if (idx < 0) return { ok: false, error: "Cue not found" };
     const cue = cs.cues[idx];
-    const token = ++_fireAbortToken;
+    abortInFlightWait();
+    const token = _fireAbortToken;
 
     cs.activeIndex = idx;
     if (cs.autoAdvance) {
@@ -326,14 +343,27 @@ async function fireCue(cueIdOrIndex) {
     notify("cueStackGo");
 
     const results = [];
-    for (const act of cue.actions || []) {
+    const actionsSnap = cloneJson(cue.actions || []);
+    for (const act of actionsSnap) {
         if (token !== _fireAbortToken) {
             return { ok: true, aborted: true, cueId: cue.id, firedIndex: idx, results };
         }
         if (!act || !act.type) continue;
         if (act.type === "cue.wait") {
             const ms = Math.max(0, Math.min(30000, Number(act.ms) || 0));
-            if (ms > 0) await new Promise(r => setTimeout(r, ms));
+            if (ms > 0) {
+                await new Promise(resolve => {
+                    _activeWaitResolve = () => {
+                        _activeWaitTimer = null;
+                        _activeWaitResolve = null;
+                        resolve();
+                    };
+                    _activeWaitTimer = setTimeout(_activeWaitResolve, ms);
+                });
+            }
+            if (token !== _fireAbortToken) {
+                return { ok: true, aborted: true, cueId: cue.id, firedIndex: idx, results };
+            }
             results.push({ type: "cue.wait", ok: true, ms });
             continue;
         }
@@ -377,7 +407,7 @@ function prev() {
 
 function resetShow() {
     const cs = ensureState();
-    _fireAbortToken++;
+    abortInFlightWait();
     cs.activeIndex = -1;
     cs.standbyIndex = 0;
     notify("cueStack");
@@ -438,6 +468,7 @@ function importJson(rawInput, { replace = true } = {}) {
 
     if (!clean.length) return { ok: false, error: "No valid cues found" };
     if (replace) {
+        abortInFlightWait();
         cs.cues = clean;
         cs.activeIndex = -1;
         cs.standbyIndex = 0;

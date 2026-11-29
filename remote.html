@@ -192,11 +192,36 @@
             <p class="muted" style="font-size:13px;">Keep the main ATEM-PROG Web UI open on the host computer to sync M/Es, Custom Multi-M/E Gang, Destination Buses, SuperSource Presets, DSKs &amp; Macros live.</p>
         </div>
     </div>
+    <div id="remAuthModal" style="display:none; position:fixed; inset:0; z-index:80; background:rgba(4,7,12,0.82); align-items:center; justify-content:center; padding:20px;">
+        <div class="card" style="width:100%; max-width:380px; display:flex; flex-direction:column; gap:12px; padding:18px;">
+            <strong style="font-size:16px;">Bridge Access Token Required</strong>
+            <p class="muted" style="font-size:12px; margin:0;">LAN authentication is enabled on the host ATEM-PROG bridge. Paste the token or open the tokenized link from the host Launcher.</p>
+            <input type="password" id="inpRemAuthToken" placeholder="Enter LAN Access Token..." class="mono" style="padding:10px; font-size:14px;">
+            <div id="remAuthErr" style="display:none; color:var(--pgm-text, #fca5a5); font-size:12px;"></div>
+            <div class="field-row" style="justify-content:flex-end; gap:8px;">
+                <button type="button" class="btn btn-primary" id="btnRemAuthConnect" style="flex:1; min-height:42px; font-weight:700;">Connect</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script>
     const THEMES = ["dark", "light", "contrast"];
     const PREFS_KEY = "atemProg_remotePrefs_v2";
+
+    let pendingHashToken = "";
+    try {
+        if (location.hash) {
+            const p = new URLSearchParams(location.hash.replace(/^#/, ""));
+            const qt = (p.get("token") || "").trim();
+            if (qt) {
+                pendingHashToken = qt;
+                p.delete("token");
+                const rem = p.toString();
+                history.replaceState?.(null, "", location.pathname + (location.search || "") + (rem ? `#${rem}` : ""));
+            }
+        }
+    } catch {}
 
     function loadPrefs() {
         try {
@@ -257,20 +282,90 @@
     }
     syncHeaderControls();
 
+    let wsOpened = false;
+    let authCheckPending = false;
+    let wsReconnectTimer = null;
+    function showAuthPrompt(show, errMsg = "") {
+        const m = document.getElementById("remAuthModal");
+        if (!m) return;
+        m.style.display = show ? "flex" : "none";
+        const errEl = document.getElementById("remAuthErr");
+        if (errEl) {
+            errEl.textContent = errMsg || "";
+            errEl.style.display = errMsg ? "block" : "none";
+        }
+        if (show) {
+            const inp = document.getElementById("inpRemAuthToken");
+            if (inp) {
+                inp.value = "";
+                inp.focus();
+            }
+        }
+    }
+
+    async function establishRemoteSession(token) {
+        const clean = String(token || "").trim();
+        if (!clean) return { ok: false, error: "Enter a bridge access token." };
+        try {
+            const resp = await fetch("/api/auth/session", {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ token: clean })
+            });
+            const data = await resp.json().catch(() => ({}));
+            return resp.ok ? { ok: true } : { ok: false, error: data?.error || "Invalid bridge access token." };
+        } catch (err) {
+            return { ok: false, error: err?.message || "Connection failed." };
+        }
+    }
+
     function connectWs() {
         if (location.protocol !== "http:" && location.protocol !== "https:") return;
+        if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+        if (ws) {
+            const old = ws;
+            ws = null;
+            try { old.close(); } catch {}
+        }
         const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        wsOpened = false;
+        let sock;
         try {
-            ws = new WebSocket(`${proto}//${location.host}`);
+            sock = new WebSocket(`${proto}//${location.host}`);
+            ws = sock;
         } catch { return; }
-        ws.addEventListener("open", () => {
+        sock.addEventListener("open", () => {
+            if (sock !== ws) return;
+            wsOpened = true;
+            showAuthPrompt(false);
             document.getElementById("remDot").className = "status-dot online";
         });
-        ws.addEventListener("close", () => {
+        sock.addEventListener("close", async () => {
+            if (sock !== ws) return;
+            ws = null;
             document.getElementById("remDot").className = "status-dot";
-            setTimeout(connectWs, 2000);
+            if (!wsOpened && !authCheckPending) {
+                authCheckPending = true;
+                try {
+                    const r = await fetch("/api/health");
+                    if (r.status === 401) {
+                        showAuthPrompt(true);
+                        authCheckPending = false;
+                        return;
+                    }
+                } catch {}
+                authCheckPending = false;
+            }
+            if (!wsReconnectTimer) {
+                wsReconnectTimer = setTimeout(() => {
+                    wsReconnectTimer = null;
+                    connectWs();
+                }, 2000);
+            }
         });
-        ws.addEventListener("message", (ev) => {
+        sock.addEventListener("message", (ev) => {
+            if (sock !== ws) return;
             try {
                 const msg = JSON.parse(ev.data);
                 if (msg.type === "studioState" && msg.studio) {
@@ -279,6 +374,21 @@
             } catch {}
         });
     }
+
+    document.getElementById("btnRemAuthConnect")?.addEventListener("click", async () => {
+        const val = (document.getElementById("inpRemAuthToken")?.value || "").trim();
+        const res = await establishRemoteSession(val);
+        if (!res.ok) {
+            const errEl = document.getElementById("remAuthErr");
+            if (errEl) {
+                errEl.textContent = res.error || "Invalid token.";
+                errEl.style.display = "block";
+            }
+            return;
+        }
+        showAuthPrompt(false);
+        connectWs();
+    });
 
     function applyStudioState(nextStudio) {
         studio = nextStudio;
@@ -1205,7 +1315,14 @@
         getState() { return { activeTab, activeME, activeSS, buttonScale, gangTargets, selectedDestKey, destPreviewMap, studio }; }
     };
 
-    connectWs();
+    (async () => {
+        if (pendingHashToken && (location.protocol === "http:" || location.protocol === "https:")) {
+            const t = pendingHashToken;
+            pendingHashToken = "";
+            await establishRemoteSession(t);
+        }
+        connectWs();
+    })();
 </script>
 </body>
 </html>

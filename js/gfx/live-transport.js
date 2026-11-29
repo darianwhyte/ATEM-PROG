@@ -7,16 +7,30 @@
 
 const GFX_BC_NAME = "atem_prog_gfx_v1";
 let _bc = null;
+let _stateProvider = null;
 const _openedWindows = new Set();
 
 function ensureBroadcastChannel() {
     if (_bc || typeof BroadcastChannel === "undefined") return _bc;
     try {
         _bc = new BroadcastChannel(GFX_BC_NAME);
+        _bc.addEventListener("message", (ev) => {
+            if (ev.data?.type === "gfxRequestState" && typeof _stateProvider === "function") {
+                const payload = _stateProvider();
+                if (payload) {
+                    try { _bc.postMessage({ type: "gfxState", gfx: payload }); } catch {}
+                }
+            }
+        });
     } catch {
         _bc = null;
     }
     return _bc;
+}
+
+export function registerStateProvider(fn) {
+    _stateProvider = typeof fn === "function" ? fn : null;
+    ensureBroadcastChannel();
 }
 
 export function broadcastGfxState(payload) {
@@ -46,6 +60,9 @@ export function getLiveOutputUrl({ outputId = "program", bg = "transparent", ch 
 
 export function openLiveOutputWindow(opts = {}) {
     if (typeof window === "undefined" || typeof window.open !== "function") return null;
+    for (const existing of _openedWindows) {
+        if (!existing || existing.closed) _openedWindows.delete(existing);
+    }
     const outputId = opts.outputId || "program";
     const outObj = (state?.gfx?.outputs || []).find(o => o.id === outputId);
     const bg = opts.bg || outObj?.bgMode || state?.gfx?.output?.liveBgMode || "transparent";

@@ -411,6 +411,18 @@ const PopoutManager = (() => {
                 const mv = getMultiView(entry.mvIdx || 0);
                 const layout = mv.layout || "ProgramTop";
                 const boxCount = getMvBoxCount(layout);
+                const mvSig = JSON.stringify({
+                    layout,
+                    swapPvwPgm: !!mv.swapPvwPgm,
+                    safeArea: !!mv.safeArea,
+                    windows: (mv.windows || []).slice(0, boxCount)
+                });
+                if (entry._lastMvSig && entry._lastMvSig !== mvSig && typeof entry.rebuild === "function") {
+                    entry._lastMvSig = mvSig;
+                    entry.rebuild();
+                } else {
+                    entry._lastMvSig = mvSig;
+                }
 
                 for (let idx = 0; idx < boxCount; idx++) {
                     const srcId = mv.windows[idx] ?? "";
@@ -461,9 +473,15 @@ const PopoutManager = (() => {
             } else {
                 const c = entry.win.document.getElementById("single");
                 const src = getSourceById(entry.sourceId);
-                if (c && src) {
+                if (c) {
                     ensureFrameBuffer(c);
-                    CanvasRenderer.renderSourceRaster(src, c, []);
+                    if (src) {
+                        CanvasRenderer.renderSourceRaster(src, c, []);
+                    } else {
+                        const ctx = c.getContext("2d");
+                        ctx.fillStyle = "#000000";
+                        ctx.fillRect(0, 0, c.width, c.height);
+                    }
                 }
             }
         }

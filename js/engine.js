@@ -8,7 +8,7 @@ let isProgrammaticUiUpdate = false;
 
 const SwitcherEngine = (() => {
     const _listeners = new Set();
-    let _isAutoTransitioning = false;
+    const _activeAutoTransitions = new Set();
     const _activeDskAutoTransitions = new Set();
     const _activeFtbTransitions = new Set();
     const _activeFlyKeyRuns = new Set();
@@ -147,7 +147,8 @@ const SwitcherEngine = (() => {
         }
 
         const base = { mixEffectBlockIndex: String(ws.resourceId), upstreamKeyerIndex: String(layerId) };
-        const keyTypeCap = layer.keyType.charAt(0).toUpperCase() + layer.keyType.slice(1);
+        const keyTypeMap = { luma: "Luma", linear: "Linear", chroma: "Chroma", pattern: "Pattern", dve: "DVE" };
+        const keyTypeCap = keyTypeMap[String(layer.keyType || "").toLowerCase()] || "Luma";
         logMacroAction({ id: "UpstreamKeyerType", ...base, type: keyTypeCap });
 
         const kSrc = layer.keySettings?.[layer.keyType]?.keySource;
@@ -352,7 +353,12 @@ const SwitcherEngine = (() => {
         const ws = getMEWorkspace(meWorkspaceOrIdx);
         if (!ws) return false;
         ws.data.transitionRate = Math.max(1, Math.min(250, parseInt(rate, 10) || 25));
-        logMacroAction({ id: "TransitionStyle", mixEffectBlockIndex: String(ws.resourceId), rate: String(ws.data.transitionRate) });
+        logMacroAction({
+            id: "TransitionStyle",
+            mixEffectBlockIndex: String(ws.resourceId),
+            style: ws.data.transitionStyle || "Mix",
+            rate: String(ws.data.transitionRate)
+        });
         notify("transitionRate", false, { me: ws.resourceId });
         return true;
     }
@@ -400,9 +406,9 @@ const SwitcherEngine = (() => {
 
     async function performTransitionAuto(meWorkspaceOrIdx) {
         const ws = getMEWorkspace(meWorkspaceOrIdx);
-        if (!ws || _isAutoTransitioning) return false;
+        if (!ws || _activeAutoTransitions.has(ws.resourceId)) return false;
 
-        _isAutoTransitioning = true;
+        _activeAutoTransitions.add(ws.resourceId);
         try {
             const totalFrames = Math.max(1, ws.data.transitionRate || 25);
             const frameMs = typeof MacroEngine !== "undefined" ? MacroEngine.FRAME_DURATION_MS : (1000 / (state.canvas.frameRate || 60));
@@ -420,24 +426,28 @@ const SwitcherEngine = (() => {
 
             for (let f = 1; f <= totalFrames; f++) {
                 ws.data.transitionProgress = f / totalFrames;
-                applyBusFollowers(ws.resourceId, "autoProgress", {
-                    progress: ws.data.transitionProgress,
-                    style: ws.data.transitionStyle
-                });
+                if (!ws.data.previewTransition) {
+                    applyBusFollowers(ws.resourceId, "autoProgress", {
+                        progress: ws.data.transitionProgress,
+                        style: ws.data.transitionStyle
+                    });
+                }
                 notify("transitionAutoFrame", true);
                 await new Promise(r => setTimeout(r, frameMs));
             }
 
             ws.data.transitionProgress = 0;
-            applyBusFollowers(ws.resourceId, "autoProgress", { progress: 0 });
             if (!ws.data.previewTransition) {
+                applyBusFollowers(ws.resourceId, "autoProgress", { progress: 0 });
                 performTransitionCut(ws);
             }
             return true;
         } finally {
             ws.data.transitionProgress = 0;
-            applyBusFollowers(ws.resourceId, "autoProgress", { progress: 0 });
-            _isAutoTransitioning = false;
+            if (!ws.data.previewTransition) {
+                applyBusFollowers(ws.resourceId, "autoProgress", { progress: 0 });
+            }
+            _activeAutoTransitions.delete(ws.resourceId);
             notify("transitionAutoDone", true, { me: ws.resourceId });
         }
     }
@@ -459,7 +469,7 @@ const SwitcherEngine = (() => {
 
     function setTransitionPosition(meWorkspaceOrIdx, progress01) {
         const ws = getMEWorkspace(meWorkspaceOrIdx);
-        if (!ws?.data || _isAutoTransitioning) return false;
+        if (!ws?.data || _activeAutoTransitions.has(ws.resourceId)) return false;
 
         const clamped = Math.max(0, Math.min(1, Number(progress01) || 0));
         if (!ws.data.previewTransition && clamped >= 0.995) {
@@ -1552,6 +1562,6 @@ const SwitcherEngine = (() => {
         startRecording: _streamRec.startRecording,
         stopRecording: _streamRec.stopRecording,
         switchRecordingDisk: _streamRec.switchRecordingDisk,
-        get isAutoTransitioning() { return _isAutoTransitioning; }
+        get isAutoTransitioning() { return _activeAutoTransitions.size > 0; }
     };
 })();

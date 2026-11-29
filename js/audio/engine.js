@@ -258,12 +258,14 @@ function resetPeaks(channelKey = null) {
         if (!ch) return false;
         ch.leftPeakDb = -100;
         ch.rightPeakDb = -100;
-        AtemBridge?.sendAudioCommand?.({
-            cmd: "resetAudioPeaks",
-            system: a.system,
-            channelId: ch.id,
-            sourceId: ch.sourceId
-        }, { alwaysIfConnected: true });
+        if (typeof AtemBridge !== "undefined" && typeof AtemBridge.sendAudioCommand === "function") {
+            AtemBridge.sendAudioCommand({
+                cmd: "resetAudioPeaks",
+                system: a.system,
+                channelId: ch.id,
+                sourceId: ch.sourceId
+            }, { alwaysIfConnected: true });
+        }
     } else {
         a.master.leftPeakDb = -100;
         a.master.rightPeakDb = -100;
@@ -272,10 +274,12 @@ function resetPeaks(channelKey = null) {
             ch.leftPeakDb = -100;
             ch.rightPeakDb = -100;
         });
-        AtemBridge?.sendAudioCommand?.({
-            cmd: "resetAudioPeaks",
-            system: a.system
-        }, { alwaysIfConnected: true });
+        if (typeof AtemBridge !== "undefined" && typeof AtemBridge.sendAudioCommand === "function") {
+            AtemBridge.sendAudioCommand({
+                cmd: "resetAudioPeaks",
+                system: a.system
+            }, { alwaysIfConnected: true });
+        }
     }
     if (typeof ViewAudio !== "undefined" && typeof ViewAudio.renderLiveMeters === "function") {
         ViewAudio.renderLiveMeters();
@@ -286,10 +290,12 @@ function resetPeaks(channelKey = null) {
 function setHardwareMeters(enabled) {
     const a = ensureState();
     a.metersActive = !!enabled;
-    AtemBridge?.sendAudioCommand?.({
-        cmd: "setAudioSendLevels",
-        enabled: a.metersActive
-    }, { alwaysIfConnected: true });
+    if (typeof AtemBridge !== "undefined" && typeof AtemBridge.sendAudioCommand === "function") {
+        AtemBridge.sendAudioCommand({
+            cmd: "setAudioSendLevels",
+            enabled: a.metersActive
+        }, { alwaysIfConnected: true });
+    }
     notify("audioMeters");
     return a.metersActive;
 }

@@ -211,6 +211,44 @@ function renderBridgeTabHtml(b, esc, proMode) {
             <span><strong>2-Way Live Hardware Control & Tally Sync</strong></span>
         </label>
 
+        ${(() => {
+            const authCfg = b.authConfig || {};
+            const isLocalHostView = typeof authCfg.token === "string" && authCfg.token.length > 0 || (typeof location !== "undefined" && ["127.0.0.1", "localhost", "::1"].includes(location.hostname));
+            if (isLocalHostView) {
+                return `
+                    <div style="padding:9px 10px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border); display:flex; flex-direction:column; gap:7px;">
+                        <div class="field-row" style="justify-content:space-between;">
+                            <span class="section-label">LAN Access Security</span>
+                            <span class="badge ${authCfg.enabled ? "green" : ""}">${authCfg.enabled ? "Token Required" : "Open LAN"}</span>
+                        </div>
+                        <label class="check-row" style="font-size:12px;">
+                            <input type="checkbox" id="chkDrvLanAuth" ${authCfg.enabled ? "checked" : ""} ${b.bridgeOpen ? "" : "disabled"}>
+                            <span>Require Access Token for LAN Devices <span class="muted">(localhost auto-trusted)</span></span>
+                        </label>
+                        ${authCfg.enabled && authCfg.token ? `
+                            <div class="field-row" style="gap:5px;">
+                                <input type="text" id="txtDrvAuthToken" value="${esc(authCfg.token)}" readonly class="mono" style="flex:1; font-size:11px; padding:4px 7px;">
+                                <button type="button" class="btn btn-xs" id="btnDrvCopyToken">Copy</button>
+                                <button type="button" class="btn btn-xs" id="btnDrvRegenToken" title="Generate a new LAN token and disconnect unauthorized clients">↻ New</button>
+                            </div>
+                        ` : ""}
+                    </div>
+                `;
+            }
+            return `
+                <div style="padding:9px 10px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border); display:flex; flex-direction:column; gap:7px;">
+                    <div class="field-row" style="justify-content:space-between;">
+                        <span class="section-label">LAN Access Security</span>
+                        <span class="badge ${b.bridgeOpen ? "cyan" : ""}">${b.bridgeOpen ? "Authenticated" : "Token Needed"}</span>
+                    </div>
+                    <div class="field-row" style="gap:5px;">
+                        <input type="password" id="inpDrvClientToken" value="" placeholder="Enter LAN Access Token..." class="mono" style="flex:1; font-size:11px; padding:4px 7px;">
+                        <button type="button" class="btn btn-xs btn-primary" id="btnDrvSaveToken">Connect</button>
+                    </div>
+                </div>
+            `;
+        })()}
+
         <div style="padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
             <span class="section-label">Full Show Sync</span>
             <div class="field-row" style="gap:6px;">
@@ -374,6 +412,25 @@ function wireBridgeTab(root, ctx) {
     });
     root.querySelector("#btnDrvDisconnect")?.addEventListener("click", () => AtemBridge.disconnect());
     root.querySelector("#chkDrvLiveSync")?.addEventListener("change", (e) => AtemBridge.setLiveSync(e.target.checked));
+    root.querySelector("#chkDrvLanAuth")?.addEventListener("change", (e) => {
+        AtemBridge.setAuthConfig?.({ enabled: e.target.checked });
+    });
+    root.querySelector("#btnDrvCopyToken")?.addEventListener("click", async () => {
+        const val = root.querySelector("#txtDrvAuthToken")?.value || "";
+        if (!val) return;
+        try { await navigator.clipboard?.writeText(val); } catch {}
+        AppUI.toast?.("Copied LAN Access Token.", "ok");
+    });
+    root.querySelector("#btnDrvRegenToken")?.addEventListener("click", () => {
+        AtemBridge.setAuthConfig?.({ enabled: true, regenerate: true });
+        AppUI.toast?.("Generated new LAN Access Token.", "ok");
+    });
+    root.querySelector("#btnDrvSaveToken")?.addEventListener("click", async () => {
+        const tok = root.querySelector("#inpDrvClientToken")?.value || "";
+        const res = await AtemBridge.setClientToken?.(tok, { reconnect: true });
+        if (res?.ok) AppUI.toast?.(tok.trim() ? "Authenticated & connected." : "Session cleared.", "ok");
+        else AppUI.toast?.(res?.error || "Invalid bridge token.", "err");
+    });
     root.querySelector("#btnDrvPull")?.addEventListener("click", () => AtemBridge.pullFullConfig());
     root.querySelector("#btnDrvPushFull")?.addEventListener("click", () => {
         if (!confirm("Push FULL configuration (Inputs, Aux, Colors, M/Es, SuperSources, DSKs & Multi-Views) to the live ATEM switcher?")) return;
@@ -433,11 +490,11 @@ function wireBridgeTab(root, ctx) {
         const port = Number(root.querySelector("#inpOscPort")?.value);
         const includeTimers = !!root.querySelector("#chkOscTimers")?.checked;
         if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
-            AppUI.showToast?.("Enter valid OSC host and port (1-65535).", true);
+            AppUI.toast?.("Enter valid OSC host and port (1-65535).", "err");
             return;
         }
         if (AtemBridge.addOscTarget?.({ host, port, includeTimers })) {
-            AppUI.showToast?.(`Added OSC target ${host}:${port}`);
+            AppUI.toast?.(`Added OSC target ${host}:${port}`, "ok");
         }
     });
     root.querySelectorAll("[data-osc-remove]").forEach(btn => {
@@ -447,7 +504,7 @@ function wireBridgeTab(root, ctx) {
     });
     root.querySelector("#btnOscSyncNow")?.addEventListener("click", () => {
         if (AtemBridge.syncOscFeedbackNow?.()) {
-            AppUI.showToast?.("Synced OSC feedback");
+            AppUI.toast?.("Synced OSC feedback", "ok");
         }
     });
 }

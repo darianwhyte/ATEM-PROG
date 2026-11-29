@@ -5,6 +5,7 @@
 
 const ViewMacros = (() => {
     let selectedSlot = 0;
+    let hasUserSelectedSlot = false;
     let selectedStepIdx = -1;
     let searchQuery = "";
     let actionSearchQuery = "";
@@ -229,7 +230,9 @@ const ViewMacros = (() => {
         const savedScrolls = snapshotPaneScrolls(container);
         MacroEngine.ensureMacroPool();
         const esc = AppUI.esc;
-        selectedSlot = findInitialSlot();
+        if (!hasUserSelectedSlot || selectedSlot < 0 || selectedSlot >= 100 || (!showEmpty && !state.macros[selectedSlot])) {
+            selectedSlot = findInitialSlot();
+        }
         const macro = state.macros[selectedSlot];
         if (macro && selectedStepIdx >= macro.ops.length) {
             selectedStepIdx = macro.ops.length - 1;
@@ -429,9 +432,14 @@ const ViewMacros = (() => {
 
         // Wire subbar & pool
         container.querySelector("#btnMacNew")?.addEventListener("click", () => {
-            const slot = Math.max(0, state.macros.findIndex(m => !m));
+            const slot = state.macros.findIndex(m => !m);
+            if (slot < 0) {
+                AppUI.toast("Macro pool is full (100/100 slots used).", "err");
+                return;
+            }
             MacroEngine.createBlankMacro(slot, `Macro ${slot + 1}`);
             selectedSlot = slot;
+            hasUserSelectedSlot = true;
             selectedStepIdx = -1;
             render(container);
         });
@@ -456,7 +464,12 @@ const ViewMacros = (() => {
         });
         container.querySelector("#macShowEmpty")?.addEventListener("change", (e) => { showEmpty = e.target.checked; render(container); });
         container.querySelectorAll("[data-mslot]").forEach(btn => {
-            btn.addEventListener("click", () => { selectedSlot = Number(btn.dataset.mslot); selectedStepIdx = -1; render(container); });
+            btn.addEventListener("click", () => {
+                selectedSlot = Number(btn.dataset.mslot);
+                hasUserSelectedSlot = true;
+                selectedStepIdx = -1;
+                render(container);
+            });
         });
         container.querySelector("#btnMacCreateInSlot")?.addEventListener("click", () => {
             MacroEngine.createBlankMacro(selectedSlot, `Macro ${selectedSlot + 1}`);
@@ -469,12 +482,18 @@ const ViewMacros = (() => {
             container.querySelector("#macDesc")?.addEventListener("input", (e) => { macro.description = e.target.value; StateStorage.scheduleSave(); });
             container.querySelector("#macHotkey")?.addEventListener("keydown", (e) => {
                 e.preventDefault();
-                if (e.key === "Backspace" || e.key === "Delete") { macro.hotkey = ""; render(container); return; }
+                if (e.key === "Backspace" || e.key === "Delete") {
+                    macro.hotkey = "";
+                    StateStorage.scheduleSave();
+                    render(container);
+                    return;
+                }
+                if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return;
                 const parts = [];
                 if (e.ctrlKey) parts.push("Ctrl");
                 if (e.altKey) parts.push("Alt");
                 if (e.shiftKey) parts.push("Shift");
-                if (!["Control", "Alt", "Shift", "Meta"].includes(e.key)) parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
+                parts.push(e.key.length === 1 ? e.key.toUpperCase() : e.key);
                 if (parts.length >= 2) { macro.hotkey = parts.join("+"); StateStorage.scheduleSave(); render(container); }
             });
 

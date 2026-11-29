@@ -150,8 +150,9 @@ const HANDLERS = {
     "me.setTransitionParam"(a) {
         const ws = getAvailableME(a.me);
         if (!ws || !a.param) return "Invalid M/E or transition parameter";
-        SwitcherEngine.setTransitionParam(ws.resourceId, String(a.param), a.value);
-        return null;
+        return SwitcherEngine.setTransitionParam(ws.resourceId, String(a.param), a.value)
+            ? null
+            : "Rejected transition parameter value";
     },
     "me.togglePreviewTransition"(a) {
         const ws = getAvailableME(a.me);
@@ -173,7 +174,7 @@ const HANDLERS = {
         const uskIdx = Number(a.usk ?? 0);
         const maxUsk = typeof getUpstreamKeyersPerME === "function" ? getUpstreamKeyersPerME(getProfile()) : 4;
         const usk = ws?.data?.usk?.[uskIdx];
-        if (!ws || !usk || uskIdx < 0 || uskIdx >= maxUsk) return "Invalid or unavailable USK";
+        if (!ws || !usk || !Number.isInteger(uskIdx) || uskIdx < 0 || uskIdx >= maxUsk) return "Invalid or unavailable USK";
         const next = a.enabled !== undefined ? !!a.enabled : !usk.enabled;
         const direct = a.direct !== undefined ? !!a.direct : true;
         SwitcherEngine.setLayerEnabled(ws, uskIdx, next, "usk", direct);
@@ -183,17 +184,19 @@ const HANDLERS = {
         const ws = getAvailableME(a.me);
         const uskIdx = Number(a.usk ?? 0);
         const maxUsk = typeof getUpstreamKeyersPerME === "function" ? getUpstreamKeyersPerME(getProfile()) : 4;
-        if (!ws || uskIdx < 0 || uskIdx >= maxUsk) return "Invalid or unavailable USK";
-        SwitcherEngine.setLayerSource(ws, uskIdx, a.source ?? "", "usk");
-        return null;
+        if (!ws || !Number.isInteger(uskIdx) || uskIdx < 0 || uskIdx >= maxUsk) return "Invalid or unavailable USK";
+        return SwitcherEngine.setLayerSource(ws, uskIdx, a.source ?? "", "usk")
+            ? null
+            : "Invalid or illegal USK source";
     },
     "usk.runKeyframe"(a) {
         const ws = getAvailableME(a.me);
         const uskIdx = Number(a.usk ?? 0);
         const maxUsk = typeof getUpstreamKeyersPerME === "function" ? getUpstreamKeyersPerME(getProfile()) : 4;
-        if (!ws || uskIdx < 0 || uskIdx >= maxUsk) return "Invalid or unavailable USK";
-        SwitcherEngine.runUSKKeyframe(ws, uskIdx, a.target || "A");
-        return null;
+        if (!ws || !Number.isInteger(uskIdx) || uskIdx < 0 || uskIdx >= maxUsk) return "Invalid or unavailable USK";
+        return SwitcherEngine.runUSKKeyframe(ws, uskIdx, a.target || "A")
+            ? null
+            : "Unable to run USK keyframe";
     },
 
     "dsk.setOnAir"(a) {
@@ -221,16 +224,14 @@ const HANDLERS = {
         if (!dsk) return "Invalid or unavailable DSK index";
         const fn = SwitcherEngine.setDSKFill || SwitcherEngine.setDSKSource;
         if (typeof fn !== "function") return "DSK source setter unavailable";
-        fn(dsk.id, a.source ?? "");
-        return null;
+        return fn(dsk.id, a.source ?? "") ? null : "Invalid or illegal DSK fill source";
     },
 
     "aux.setSource"(a) {
         const ch = Number(a.aux);
         const maxAux = (typeof getProfile === "function" ? getProfile()?.assignableOutputs : 0) || 0;
         if (!Number.isInteger(ch) || ch < 1 || ch > maxAux) return "Invalid or unavailable Aux channel";
-        SwitcherEngine.setAuxSource(ch, a.source ?? "");
-        return null;
+        return SwitcherEngine.setAuxSource(ch, a.source ?? "") ? null : "Invalid or illegal Aux source";
     },
 
     "ss.setBoxEnabled"(a) {
@@ -246,8 +247,9 @@ const HANDLERS = {
         const ws = getAvailableSS(a.ss);
         const boxIdx = Number(a.box ?? 0);
         if (!ws || !ws?.data?.boxes?.[boxIdx]) return "Invalid or unavailable SuperSource box";
-        SwitcherEngine.setLayerSource(ws, boxIdx, a.source ?? "", "box");
-        return null;
+        return SwitcherEngine.setLayerSource(ws, boxIdx, a.source ?? "", "box")
+            ? null
+            : "Invalid or illegal SuperSource box source";
     },
     "ss.setArtSource"(a) {
         const ws = getAvailableSS(a.ss);
@@ -518,7 +520,12 @@ const HANDLERS = {
     "audio.setGain"(a) {
         const eng = getAudioEngineRef();
         if (!eng) return "AudioMixerEngine unavailable";
-        return eng.setChannelGain(a.channel ?? a.channelId ?? a.key, a.gainDb ?? a.gain) ? null : "Audio channel not found";
+        const rawGain = a.gainDb ?? a.gain;
+        const gainNum = Number(rawGain);
+        if (rawGain === undefined || rawGain === null || rawGain === "" || !Number.isFinite(gainNum)) {
+            return "Invalid audio gainDb";
+        }
+        return eng.setChannelGain(a.channel ?? a.channelId ?? a.key, gainNum) ? null : "Audio channel not found";
     },
     "audio.setBalance"(a) {
         const eng = getAudioEngineRef();
@@ -528,7 +535,12 @@ const HANDLERS = {
     "audio.setMasterGain"(a) {
         const eng = getAudioEngineRef();
         if (!eng) return "AudioMixerEngine unavailable";
-        eng.setMasterGain(a.gainDb ?? a.gain);
+        const rawGain = a.gainDb ?? a.gain;
+        const gainNum = Number(rawGain);
+        if (rawGain === undefined || rawGain === null || rawGain === "" || !Number.isFinite(gainNum)) {
+            return "Invalid audio gainDb";
+        }
+        eng.setMasterGain(gainNum);
         return null;
     },
     "audio.setMasterFTB"(a) {
@@ -569,10 +581,15 @@ function parseOscPath(address, args = []) {
     if (!parts.length) return null;
 
     const toBool = (v) => (v === undefined ? undefined : (v === true || v === 1 || v === "1" || v === "true"));
+    const parseOneBasedIndex = (seg) => {
+        if (!/^\d+$/.test(String(seg || ""))) return -1;
+        const n = Number.parseInt(seg, 10);
+        return n >= 1 ? n - 1 : -1;
+    };
 
     // /atem/me/<1-based n>/...
     if (parts[0] === "me" && parts.length >= 3) {
-        const me = (parseInt(parts[1], 10) || 1) - 1;
+        const me = parseOneBasedIndex(parts[1]);
         if (me < 0) return null;
         if (parts[2] === "cut") return { type: "me.cut", me };
         if (parts[2] === "auto") return { type: "me.auto", me };
@@ -582,7 +599,7 @@ function parseOscPath(address, args = []) {
         if (parts[2] === "style") return { type: "me.setTransitionStyle", me, style: String(args[0] ?? "Mix") };
         if (parts[2] === "rate") return { type: "me.setTransitionRate", me, rate: Number(args[0]) || 25 };
         if (parts[2] === "usk" && parts.length >= 5) {
-            const usk = (parseInt(parts[3], 10) || 1) - 1;
+            const usk = parseOneBasedIndex(parts[3]);
             if (usk < 0) return null;
             if (parts[4] === "onair") return { type: "usk.setOnAir", me, usk, enabled: toBool(args[0]), direct: true };
             if (parts[4] === "source") return { type: "usk.setSource", me, usk, source: normalizeOscSource(args[0]) };
@@ -592,7 +609,7 @@ function parseOscPath(address, args = []) {
 
     // /atem/dsk/<1-based n>/...
     if (parts[0] === "dsk" && parts.length >= 3) {
-        const dsk = (parseInt(parts[1], 10) || 1) - 1;
+        const dsk = parseOneBasedIndex(parts[1]);
         if (dsk < 0) return null;
         if (parts[2] === "onair") return { type: "dsk.setOnAir", dsk, enabled: toBool(args[0]) };
         if (parts[2] === "auto") return { type: "dsk.auto", dsk };
@@ -603,18 +620,18 @@ function parseOscPath(address, args = []) {
 
     // /atem/aux/<1-based n>/source
     if (parts[0] === "aux" && parts.length >= 3 && parts[2] === "source") {
-        const aux = parseInt(parts[1], 10) || 0;
+        const aux = /^\d+$/.test(String(parts[1] || "")) ? parseInt(parts[1], 10) : 0;
         if (aux < 1) return null;
         return { type: "aux.setSource", aux, source: normalizeOscSource(args[0]) };
     }
 
     // /atem/ss/<1-based n>/...
     if (parts[0] === "ss" && parts.length >= 3) {
-        const ss = (parseInt(parts[1], 10) || 1) - 1;
+        const ss = parseOneBasedIndex(parts[1]);
         if (ss < 0) return null;
         if (parts[2] === "preset") return { type: "ss.applyPreset", ss, presetId: String(args[0] ?? ""), animate: toBool(args[1]) };
         if (parts[2] === "box" && parts.length >= 5) {
-            const box = (parseInt(parts[3], 10) || 1) - 1;
+            const box = parseOneBasedIndex(parts[3]);
             if (box < 0) return null;
             if (parts[4] === "enabled") return { type: "ss.setBoxEnabled", ss, box, enabled: toBool(args[0]) };
             if (parts[4] === "source") return { type: "ss.setBoxSource", ss, box, source: normalizeOscSource(args[0]) };
@@ -624,7 +641,7 @@ function parseOscPath(address, args = []) {
 
     // /atem/mp/<1-based n>/...
     if (parts[0] === "mp" && parts.length >= 3) {
-        const mp = (parseInt(parts[1], 10) || 1) - 1;
+        const mp = parseOneBasedIndex(parts[1]);
         if (mp < 0) return null;
         if (parts[2] === "slot") return { type: "mediaPlayer.setSlot", mp, mediaId: args[0] ?? null };
         if (parts[2] === "transport") return { type: "mediaPlayer.transport", mediaId: Number(args[0]), action: String(args[1] ?? "toggle") };
@@ -633,7 +650,7 @@ function parseOscPath(address, args = []) {
 
     // /atem/macro/<1-based n>/run
     if (parts[0] === "macro" && parts.length >= 3 && parts[2] === "run") {
-        const index = (parseInt(parts[1], 10) || 1) - 1;
+        const index = parseOneBasedIndex(parts[1]);
         if (index < 0) return null;
         return { type: "macro.run", index };
     }

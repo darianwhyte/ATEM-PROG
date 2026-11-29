@@ -54,8 +54,10 @@ async function importXmlProfile(xmlString, options = {
     const totalSuperSources = ssNodes.length;
 
     if (options.mixEffects || options.superSource) {
+        let profileMatched = false;
         if (explicitProduct && profiles[explicitProduct]) {
             state.deviceProfile = explicitProduct;
+            profileMatched = true;
         } else if (explicitProduct) {
             // Fuzzy match real Blackmagic product strings (e.g. "ATEM 2 M/E Constellation HD")
             const matchedKey = Object.keys(profiles).find(
@@ -63,10 +65,11 @@ async function importXmlProfile(xmlString, options = {
             );
             if (matchedKey) {
                 state.deviceProfile = matchedKey;
+                profileMatched = true;
             }
         }
 
-        if (!explicitProduct || !profiles[state.deviceProfile]) {
+        if (!profileMatched) {
             if (totalMEs === 4 && totalSuperSources === 2) {
                 state.deviceProfile = "ATEM 4 M/E Constellation 4K";
             } else if (totalMEs === 2 && totalSuperSources === 1) {
@@ -78,14 +81,14 @@ async function importXmlProfile(xmlString, options = {
                 state.deviceProfile = (streamingNodes && streamingNodes.length > 0) ? "ATEM Mini Pro" : "ATEM Mini";
             }
         }
-
-        buildSources();
-        initialiseResources();
     }
 
-    // Reset targeted sections cleanly to prevent stale references
+    // Reset targeted sections cleanly to prevent stale references (before rebuilding DVE allocations)
     state.workspaces.forEach(workspace => {
         if (workspace.type === "me" && options.mixEffects) {
+            (workspace.data.usk || []).forEach(u => {
+                if (u?.id && typeof releaseDVE === "function") releaseDVE(u.id);
+            });
             workspace.data.source = "";
             workspace.data.previewSource = "";
             workspace.data.transitionStyle = "Mix";
@@ -97,6 +100,22 @@ async function importXmlProfile(xmlString, options = {
             Object.assign(workspace.data, createSuperSourceData());
         }
     });
+
+    if (options.mixEffects || options.superSource) {
+        buildSources();
+        initialiseResources();
+    }
+
+    const parseLegacyMaskAttr = (edge, node, attr, fallback = 0) => {
+        const raw = node.getAttribute(attr);
+        if (raw === null || raw === "") return fallback;
+        const v = parseFloat(raw);
+        if (!Number.isFinite(v)) return fallback;
+        if (v < 0 || (v > 0 && v <= 16 && raw.includes("."))) {
+            return AtemXml.atemMaskToInternal(edge, v);
+        }
+        return clamp(Math.round(v), 0, 18000);
+    };
 
     // =========================================================================
     // UPSTREAM KEYER PARSER (Supports official <Key> & legacy <UpstreamKeyer>)
@@ -135,10 +154,10 @@ async function importXmlProfile(xmlString, options = {
             const maskNode = uskNode.querySelector("Mask");
             if (maskNode) {
                 targetUsk.maskEnabled = parseBool(maskNode.getAttribute("enabled"));
-                targetUsk.maskTop = AtemXml.atemMaskToInternal("top", safeParseFloatAttr(maskNode, "top", 0));
-                targetUsk.maskBottom = AtemXml.atemMaskToInternal("bottom", safeParseFloatAttr(maskNode, "bottom", 0));
-                targetUsk.maskLeft = AtemXml.atemMaskToInternal("left", safeParseFloatAttr(maskNode, "left", 0));
-                targetUsk.maskRight = AtemXml.atemMaskToInternal("right", safeParseFloatAttr(maskNode, "right", 0));
+                targetUsk.maskTop = parseLegacyMaskAttr("top", maskNode, "top", 0);
+                targetUsk.maskBottom = parseLegacyMaskAttr("bottom", maskNode, "bottom", 0);
+                targetUsk.maskLeft = parseLegacyMaskAttr("left", maskNode, "left", 0);
+                targetUsk.maskRight = parseLegacyMaskAttr("right", maskNode, "right", 0);
             }
         }
 
@@ -681,10 +700,10 @@ async function importXmlProfile(xmlString, options = {
                     const maskNode = dskNode.querySelector("Mask");
                     if (maskNode) {
                         targetDsk.maskEnabled = parseBool(maskNode.getAttribute("enabled"));
-                        targetDsk.maskTop = AtemXml.atemMaskToInternal("top", safeParseFloatAttr(maskNode, "top", 0));
-                        targetDsk.maskBottom = AtemXml.atemMaskToInternal("bottom", safeParseFloatAttr(maskNode, "bottom", 0));
-                        targetDsk.maskLeft = AtemXml.atemMaskToInternal("left", safeParseFloatAttr(maskNode, "left", 0));
-                        targetDsk.maskRight = AtemXml.atemMaskToInternal("right", safeParseFloatAttr(maskNode, "right", 0));
+                        targetDsk.maskTop = parseLegacyMaskAttr("top", maskNode, "top", 0);
+                        targetDsk.maskBottom = parseLegacyMaskAttr("bottom", maskNode, "bottom", 0);
+                        targetDsk.maskLeft = parseLegacyMaskAttr("left", maskNode, "left", 0);
+                        targetDsk.maskRight = parseLegacyMaskAttr("right", maskNode, "right", 0);
                     }
 
                     const lumaNode = dskNode.querySelector("LumaParameters");

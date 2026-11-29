@@ -790,6 +790,11 @@ function renderSourceRaster(source, targetCanvas, renderStack = []) {
     if (source.type === SourceTypes.OUTPUT) {
         const output = getOutputData(source.resourceId);
         const routedSource = getSourceById(output.source);
+        if (!routedSource) {
+            renderBlackSource(targetCanvas);
+            renderStack.pop();
+            return true;
+        }
         const result = renderSourceRaster(routedSource, targetCanvas, renderStack);
         renderStack.pop();
         return result;
@@ -876,8 +881,10 @@ function renderME(ctx, ws, opts = {}) {
     if (!ctx?.canvas || !ws) return;
     const origWsData = ws.data;
     const origDsks = state.dsks;
+    const origDves = state.resources?.dves;
     if (opts.overrideWsData) ws.data = opts.overrideWsData;
     if (Array.isArray(opts.overrideDsks)) state.dsks = opts.overrideDsks;
+    if (Array.isArray(opts.overrideDves) && state.resources) state.resources.dves = opts.overrideDves;
 
     const forceUskIdx = Number.isInteger(opts.forceShowUskIndex) ? opts.forceShowUskIndex : -1;
     const forceDskIdx = Number.isInteger(opts.forceShowDskIndex) ? opts.forceShowDskIndex : -1;
@@ -915,6 +922,7 @@ function renderME(ctx, ws, opts = {}) {
         }
         ws.data = origWsData;
         state.dsks = origDsks;
+        if (state.resources) state.resources.dves = origDves;
     }
 }
 

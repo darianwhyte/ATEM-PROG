@@ -473,15 +473,35 @@ const MacroRecorder = (() => {
         return JSON.stringify(values);
     }
 
+    const TRIGGER_OP_IDS = new Set([
+        "TransitionCut",
+        "TransitionAuto",
+        "FadeToBlackAuto",
+        "DownstreamKeyerAuto",
+        "UpstreamKeyerFlyRunToKeyFrame"
+    ]);
+
     function recordOp(op) {
         if (!isRecording || !op?.id) return;
 
         const targetKey = getTargetKey(op);
         const valSig = getOpValueSignature(op);
-        if (lastRecordedValues.get(targetKey) === valSig) {
-            return;
+        const isTrigger = TRIGGER_OP_IDS.has(op.id);
+        if (!isTrigger) {
+            if (lastRecordedValues.get(targetKey) === valSig) {
+                return;
+            }
+            lastRecordedValues.set(targetKey, valSig);
+        } else if (op.id === "TransitionCut" || op.id === "TransitionAuto") {
+            const meIdx = op.mixEffectBlockIndex ?? "";
+            const pgmPrefix = `ProgramInput:${meIdx}:`;
+            const pvwPrefix = `PreviewInput:${meIdx}:`;
+            for (const k of Array.from(lastRecordedValues.keys())) {
+                if (k.startsWith(pgmPrefix) || k.startsWith(pvwPrefix)) {
+                    lastRecordedValues.delete(k);
+                }
+            }
         }
-        lastRecordedValues.set(targetKey, valSig);
 
         const now = performance.now();
         const elapsedMs = now - lastActionTimestamp;
@@ -515,20 +535,25 @@ const MacroRecorder = (() => {
             "upstreamKeyerIndex",
             "superSourceIndex",
             "boxIndex",
-            "auxiliaryIndex"
+            "auxiliaryIndex",
+            "downstreamKeyerIndex"
         ];
 
         let existingIdx = -1;
-        for (let i = recordedOps.length - 1; i >= 0; i--) {
-            if (recordedOps[i].id === "MacroSleep") break;
-            if (targetKeys.every(key => recordedOps[i][key] === op[key])) {
-                existingIdx = i;
-                break;
+        if (!isTrigger) {
+            for (let i = recordedOps.length - 1; i >= 0; i--) {
+                if (recordedOps[i].id === "MacroSleep") break;
+                if (targetKeys.every(key => recordedOps[i][key] === op[key])) {
+                    existingIdx = i;
+                    break;
+                }
             }
         }
 
         if (existingIdx !== -1) {
-            recordedOps[existingIdx] = { ...op };
+            recordedOps[existingIdx] = op.id === "TransitionStyle"
+                ? { ...recordedOps[existingIdx], ...op }
+                : { ...op };
         } else {
             recordedOps.push({ ...op });
         }

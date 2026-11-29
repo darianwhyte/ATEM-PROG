@@ -8,6 +8,7 @@ const assert = require("assert");
 const path = require("path");
 const dgram = require("dgram");
 const { EventEmitter } = require("events");
+const { Readable } = require("stream");
 const {
     buildCompactHardwareSnapshotFor,
     executeAtemCommand,
@@ -15,6 +16,13 @@ const {
     parseOscMessages,
     handleCompanionApiRequest,
     createOscFeedbackSender,
+    isOscSourceAllowed,
+    isAllowedWsOrigin,
+    isAllowedHttpMutationRequest,
+    handleHttpRequest,
+    MAX_OSC_TARGETS,
+    MIN_TOKEN_LENGTH,
+    createBridgeAuth,
     encodeOscPacket,
     buildFeedbackVariables,
     buildOscFeedbackMap,
@@ -403,6 +411,32 @@ async function runBridgeTests() {
         const dveSet = mockAtem.calls.find(c => c.method === "setDVETransitionSettings");
         assert.strictEqual(wipeSet.args[0].pattern, 6, "DiamondIris mapped to Pattern 6");
         assert.strictEqual(dveSet.args[0].style, 16, "SqueezeTopLeft mapped to DVEEffect 16");
+
+        // Zero-value preservation for Dip-to-Black (dipInput=0) and pushConfig DSK clip/gain/mask=0
+        await executeAtemCommand(ws, { cmd: "setTransitionParam", me: 0, dipInput: 0 }, ctx);
+        const dipBlackCall = mockAtem.calls.filter(c => c.method === "setDipTransitionSettings").pop();
+        assert.strictEqual(dipBlackCall.args[0].input, 0, "setTransitionParam preserves dipInput=0 (Black)");
+
+        await executeAtemCommand(ws, {
+            cmd: "pushConfig",
+            config: {
+                dsks: [{
+                    index: 0,
+                    fillSource: 1,
+                    keySource: 2,
+                    rate: 25,
+                    tie: false,
+                    clip: 0,
+                    gain: 0,
+                    mask: { enabled: true, top: 0, bottom: 0, left: 0, right: 0 }
+                }]
+            }
+        }, ctx);
+        const dskGen = mockAtem.calls.filter(c => c.method === "setDownstreamKeyGeneralProperties").pop();
+        const dskMask = mockAtem.calls.filter(c => c.method === "setDownstreamKeyMaskSettings").pop();
+        assert.strictEqual(dskGen.args[0].clip, 0, "pushConfig preserves DSK clip=0");
+        assert.strictEqual(dskGen.args[0].gain, 0, "pushConfig preserves DSK gain=0");
+        assert.deepStrictEqual(dskMask.args[0], { enabled: true, top: 0, bottom: 0, left: 0, right: 0 }, "pushConfig preserves center-split mask=0");
 
         // uploadStill + chunked uploadClip + downloadClips
         await executeAtemCommand(ws, { cmd: "uploadStill", slot: 2, name: "TestStill", rgbaBase64: Buffer.from([1, 2, 3, 4]).toString("base64") }, ctx);
@@ -871,6 +905,238 @@ async function runBridgeTests() {
         assert.strictEqual(health.ok, true);
         assert(typeof health.version === "string" && health.version.length > 0, "buildHealthPayload returns bridge version");
         assert(Number.isFinite(health.metrics.rssMb) && health.metrics.rssMb > 0, "buildHealthPayload reports positive RSS memory");
+    }
+
+    // -----------------------------------------------------------------
+    // BRIDGE SECURITY: LAN AUTH ON BY DEFAULT, TOKEN ENTROPY, COOKIES & WS ORIGIN
+    // -----------------------------------------------------------------
+    {
+        const auth = createBridgeAuth({ persist: false, env: {} });
+        const initSt = auth.getPublicStatus({ includeToken: true });
+        assert.strictEqual(initSt.enabled, true, "LAN auth enabled by default");
+        assert.strictEqual(initSt.trustLocalhost, true, "Localhost auto-trusted by default");
+        assert(typeof initSt.token === "string" && initSt.token.length >= MIN_TOKEN_LENGTH, "Auto-generated strong token");
+
+        const lanReq = { url: "/api/state", method: "GET", headers: {}, socket: { remoteAddress: "192.168.1.42" } };
+        const localReq = { url: "/api/state", method: "GET", headers: {}, socket: { remoteAddress: "::ffff:127.0.0.1" } };
+        const wanReq = { url: "/api/state", method: "GET", headers: {}, socket: { remoteAddress: "8.8.8.8" } };
+
+        assert.strictEqual(auth.isAuthorizedRequest(localReq).ok, true, "Localhost bypasses token by default");
+        assert.strictEqual(auth.isAuthorizedRequest(lanReq).status, 401, "LAN caller without token rejected with 401 by default");
+        assert.strictEqual(auth.isAuthorizedRequest(wanReq).status, 403, "Public IP rejected with 403");
+
+        const bearerReq = { ...lanReq, headers: { authorization: `Bearer ${initSt.token}` } };
+        const headerReq = { ...lanReq, headers: { "x-atem-token": initSt.token } };
+        const cookieReq = { ...lanReq, headers: { cookie: `foo=bar; atem_prog_token=${encodeURIComponent(initSt.token)}` } };
+        const queryReq = { ...lanReq, url: `/api/events?token=${encodeURIComponent(initSt.token)}` };
+        const badReq = { ...lanReq, headers: { authorization: "Bearer wrong-token" } };
+
+        assert.strictEqual(auth.isAuthorizedRequest(bearerReq).ok, true, "Bearer token accepted");
+        assert.strictEqual(auth.isAuthorizedRequest(headerReq).ok, true, "X-ATEM-Token header accepted");
+        assert.strictEqual(auth.isAuthorizedRequest(cookieReq).ok, true, "HttpOnly cookie token accepted");
+        assert.strictEqual(auth.isAuthorizedRequest(queryReq).status, 401, "Query ?token= rejected (headers/cookies only)");
+        assert.strictEqual(auth.isAuthorizedRequest(badReq).status, 401, "Wrong token rejected with 401");
+
+        // Minimum custom token length / entropy validation
+        assert.strictEqual(auth.updateConfig({ token: "short" }).ok, false, "Rejected short (<12 chars) custom token");
+        assert.strictEqual(auth.updateConfig({ token: "has spaces here" }).ok, false, "Rejected custom token containing spaces");
+        const customRes = auth.updateConfig({ token: "StudioProd2026!" });
+        assert.strictEqual(customRes.ok, true, "Accepted strong custom token (>=12 chars)");
+        assert.strictEqual(auth.isAuthorizedRequest(bearerReq).status, 401, "Old token invalidated after custom token set");
+
+        // Toggling LAN auth OFF allows LAN callers without token (still blocking WAN)
+        auth.updateConfig({ enabled: false });
+        assert.strictEqual(auth.isAuthorizedRequest(lanReq).ok, true, "LAN caller allowed when explicitly toggled OFF");
+        assert.strictEqual(auth.isAuthorizedRequest(wanReq).status, 403, "Public IP still blocked when LAN auth OFF");
+
+        // Strict mode requires token on localhost too
+        auth.updateConfig({ enabled: true, trustLocalhost: false });
+        assert.strictEqual(auth.isAuthorizedRequest(localReq).status, 401, "Strict mode rejects localhost without token");
+        auth.updateConfig({ trustLocalhost: true });
+
+        // Token rotation invalidates old token
+        const rotated = auth.updateConfig({ regenerate: true });
+        assert.strictEqual(rotated.ok, true);
+        assert.notStrictEqual(rotated.token, "StudioProd2026!", "Regenerate rotated token");
+
+        // WebSocket Origin hardening
+        assert.strictEqual(isAllowedWsOrigin(undefined, "192.168.1.10:8993", false), true, "Non-browser WS client without Origin allowed");
+        assert.strictEqual(isAllowedWsOrigin("null", "127.0.0.1:8993", true), true, "Localhost file:// null Origin allowed");
+        assert.strictEqual(isAllowedWsOrigin("null", "192.168.1.10:8993", false), false, "Remote LAN null Origin rejected");
+        assert.strictEqual(isAllowedWsOrigin("http://192.168.1.10:8993", "192.168.1.10:8993", false), true, "Same-origin LAN Origin allowed");
+        assert.strictEqual(isAllowedWsOrigin("http://192.168.1.99:8080", "192.168.1.10:8993", false), false, "Cross-origin other LAN host rejected");
+
+        // Enforce authorizeRequest uniformly across all Companion HTTP endpoints
+        const createRes = () => ({
+            statusCode: 0,
+            headers: {},
+            body: "",
+            writeHead(code, h = {}) { this.statusCode = code; this.headers = h; },
+            write() {},
+            end(chunk = "") { this.body += String(chunk); }
+        });
+        const guardedCtx = {
+            authorizeRequest: (r) => auth.isAuthorizedRequest(r),
+            getStudioState: () => ({ projectName: "Guarded" }),
+            getAtemStatus: () => ({ connected: false, ip: "", product: "" }),
+            readJsonBody: async () => ({ type: "me.cut", me: 0 }),
+            forwardToStudioClients: () => 1
+        };
+        for (const [ep, method] of [
+            ["/api/state", "GET"],
+            ["/api/variables", "GET"],
+            ["/api/events", "GET"],
+            ["/api/osc", "GET"],
+            ["/api/osc/targets", "GET"],
+            ["/api/gfx/data", "GET"],
+            ["/api/action", "POST"]
+        ]) {
+            const unauthRes = createRes();
+            await handleCompanionApiRequest({ url: ep, method, headers: {}, socket: { remoteAddress: "192.168.1.42" } }, unauthRes, guardedCtx);
+            assert.strictEqual(unauthRes.statusCode, 401, `${method} ${ep} returns 401 for unauthenticated LAN caller`);
+        }
+        const authActionRes = createRes();
+        await handleCompanionApiRequest(
+            { url: "/api/action", method: "POST", headers: { "x-atem-token": rotated.token }, socket: { remoteAddress: "192.168.1.42" } },
+            authActionRes,
+            guardedCtx
+        );
+        assert.strictEqual(authActionRes.statusCode, 200, "Authenticated LAN caller succeeds on /api/action");
+
+        // Outbound OSC target validation blocks external/public hosts and enforces cap
+        const sender = createOscFeedbackSender();
+        assert.strictEqual(sender.addTarget({ host: "8.8.8.8", port: 12321 }).ok, false, "Blocked public IP OSC feedback target");
+        assert.strictEqual(sender.addTarget({ host: "example.com", port: 12321 }).ok, false, "Blocked external hostname OSC feedback target");
+        assert.strictEqual(sender.addTarget({ host: "192.168.1.50", port: 12321 }).ok, true, "Allowed RFC-1918 LAN OSC target");
+        for (let i = 1; i < MAX_OSC_TARGETS; i++) {
+            assert.strictEqual(sender.addTarget({ host: `192.168.1.${50 + i}`, port: 12321 }).ok, true);
+        }
+        assert.strictEqual(sender.addTarget({ host: "192.168.1.200", port: 12321 }).ok, false, "Enforced MAX_OSC_TARGETS cap");
+        sender.close();
+
+        // Inbound UDP OSC source validation
+        assert.strictEqual(isOscSourceAllowed("8.8.8.8", { authEnabled: false }), false, "UDP OSC blocks public IP");
+        assert.strictEqual(isOscSourceAllowed("192.168.1.50", { authEnabled: false }), true, "UDP OSC allows LAN when auth disabled");
+        assert.strictEqual(isOscSourceAllowed("192.168.1.50", { authEnabled: true, trustLocalhost: true }), false, "UDP OSC blocks unauthenticated LAN when auth enabled");
+        assert.strictEqual(isOscSourceAllowed("127.0.0.1", { authEnabled: true, trustLocalhost: true }), true, "UDP OSC allows localhost when auth enabled");
+        assert.strictEqual(isOscSourceAllowed("192.168.1.50", { allowHosts: ["192.168.1.50"], authEnabled: true }), true, "UDP OSC allowlist permits trusted Companion host");
+
+        assert.strictEqual(isAllowedHttpMutationRequest({
+            headers: { origin: "https://evil.example", host: "127.0.0.1:8993" },
+            socket: { remoteAddress: "127.0.0.1" }
+        }), false, "Cross-origin HTTP mutation rejected");
+        assert.strictEqual(isAllowedHttpMutationRequest({
+            headers: { origin: "http://127.0.0.1:8993", host: "127.0.0.1:8993" },
+            socket: { remoteAddress: "127.0.0.1" }
+        }), true, "Same-origin HTTP mutation allowed");
+        assert.strictEqual(isAllowedHttpMutationRequest({
+            headers: { origin: "http://app.example", host: "127.0.0.1:8993", "sec-fetch-site": "cross-site" },
+            socket: { remoteAddress: "127.0.0.1" }
+        }), false, "Fetch-Metadata cross-site mutation rejected");
+        assert.strictEqual(isAllowedHttpMutationRequest({
+            headers: { origin: "http://127.0.0.1:8993", host: "" },
+            socket: { remoteAddress: "127.0.0.1" }
+        }), false, "Mutation with Origin and empty Host rejected");
+
+        // Full handleHttpRequest pipeline ordering: CSRF & Content-Type checks execute before Companion API routes
+        const createHttpReq = (url, method, headers = {}, jsonBody = null) => {
+            const payload = jsonBody !== null ? Buffer.from(JSON.stringify(jsonBody)) : null;
+            const stream = Readable.from(payload ? [payload] : []);
+            stream.url = url;
+            stream.method = method;
+            stream.headers = headers;
+            stream.socket = { remoteAddress: "127.0.0.1" };
+            return stream;
+        };
+
+        const crossOriginActionRes = createRes();
+        await handleHttpRequest(
+            createHttpReq("/api/action", "POST", {
+                origin: "https://evil.example",
+                host: "127.0.0.1:8993",
+                "content-type": "application/json"
+            }, { type: "me.cut", me: 0 }),
+            crossOriginActionRes
+        );
+        assert.strictEqual(crossOriginActionRes.statusCode, 403, "Cross-origin POST /api/action blocked with 403 before Companion handler");
+
+        const crossSiteDeleteRes = createRes();
+        await handleHttpRequest(
+            createHttpReq("/api/osc/targets?id=127.0.0.1:12321", "DELETE", {
+                origin: "http://127.0.0.1:8993",
+                host: "127.0.0.1:8993",
+                "sec-fetch-site": "cross-site"
+            }),
+            crossSiteDeleteRes
+        );
+        assert.strictEqual(crossSiteDeleteRes.statusCode, 403, "Cross-site DELETE /api/osc/targets blocked with 403 before Companion handler");
+
+        const badCtActionRes = createRes();
+        await handleHttpRequest(
+            createHttpReq("/api/action", "POST", {
+                origin: "http://127.0.0.1:8993",
+                host: "127.0.0.1:8993",
+                "content-type": "text/plain"
+            }, { type: "me.cut", me: 0 }),
+            badCtActionRes
+        );
+        assert.strictEqual(badCtActionRes.statusCode, 415, "POST /api/action with text/plain rejected with 415");
+
+        const badCtGfxRes = createRes();
+        await handleHttpRequest(
+            createHttpReq("/api/gfx/data", "POST", {
+                origin: "http://127.0.0.1:8993",
+                host: "127.0.0.1:8993",
+                "content-type": "text/plain"
+            }, { score: 1 }),
+            badCtGfxRes
+        );
+        assert.strictEqual(badCtGfxRes.statusCode, 415, "POST /api/gfx/data with text/plain rejected with 415");
+
+        const validActionRes = createRes();
+        await handleHttpRequest(
+            createHttpReq("/api/action", "POST", {
+                origin: "http://127.0.0.1:8993",
+                host: "127.0.0.1:8993",
+                "content-type": "application/json"
+            }, { type: "me.cut", me: 0 }),
+            validActionRes
+        );
+        assert.strictEqual(validActionRes.statusCode, 200, "Same-origin JSON POST /api/action succeeds with 200");
+        assert.strictEqual(JSON.parse(validActionRes.body).ok, true);
+
+        // Dot-segment & encoded dot-segment CSRF / Content-Type bypass regression checks
+        const dotCsrfRes = createRes();
+        await handleHttpRequest(
+            createHttpReq("/x/../api/action", "POST", {
+                origin: "https://evil.example",
+                host: "127.0.0.1:8993",
+                "sec-fetch-site": "cross-site",
+                "content-type": "text/plain"
+            }, { type: "me.cut", me: 0 }),
+            dotCsrfRes
+        );
+        assert.strictEqual(dotCsrfRes.statusCode, 403, "Dot-segment cross-site POST /x/../api/action blocked with 403");
+
+        const encodedDotCtRes = createRes();
+        await handleHttpRequest(
+            createHttpReq("/x/%2e%2e/api/action", "POST", {
+                origin: "http://127.0.0.1:8993",
+                host: "127.0.0.1:8993",
+                "content-type": "text/plain"
+            }, { type: "me.cut", me: 0 }),
+            encodedDotCtRes
+        );
+        assert.strictEqual(encodedDotCtRes.statusCode, 415, "Encoded dot-segment POST /x/%2e%2e/api/action enforces Content-Type 415");
+
+        const bridgePkgRes = createRes();
+        await handleHttpRequest(
+            createHttpReq(process.platform === "win32" || process.platform === "darwin" ? "/Bridge/package.json" : "/bridge/package.json", "GET", {
+                host: "127.0.0.1:8993"
+            }),
+            bridgePkgRes
+        );
+        assert.strictEqual(bridgePkgRes.statusCode, 403, "Case-insensitive bridge/ directory access blocked with 403");
     }
 
     console.log("  [PASS] Bridge server commands, scaling, SS batch coalescing, 2-way feedback & audio verified\n");

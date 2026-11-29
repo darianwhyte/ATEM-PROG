@@ -423,7 +423,7 @@ function renderInspectorHtml(cue) {
                 </div>
                 <div class="field">
                     <label>Scale ${isFreeform ? "(20–300%)" : "(50–150%)"} <span class="mono" data-ro="gfxScale">${Math.round((tr.scale ?? 1) * 100)}%</span></label>
-                    <input type="range" id="rngGfxScale" min="${isFreeform ? "0.2" : "0.5"}" max="${isFreeform ? "3.0" : "1.5"}" step="0.05" value="${Number(tr.scale ?? 1)}">
+                    <input type="range" id="rngGfxScale" data-ro-scale="100" min="${isFreeform ? "0.2" : "0.5"}" max="${isFreeform ? "3.0" : "1.5"}" step="0.05" value="${Number(tr.scale ?? 1)}">
                 </div>
                 ${isFreeform ? `
                     <div class="field">
@@ -462,12 +462,16 @@ function renderInspectorHtml(cue) {
         }
         const items = Array.isArray(cue.items) ? cue.items : [];
         const lFields = tpl.listFields || [];
+        const bakeInfo = GfxEngine.canPrebakeCue(cue);
         return `
             <div class="field-row" style="justify-content:space-between;">
                 <span class="section-label" style="margin:0;">${esc(tpl.listLabel || "Items")} (${items.length})</span>
                 <div class="field-row" style="gap:4px;">
                     <button class="btn btn-xs btn-accent-soft" id="btnGfxAddRow">+ Row</button>
-                    <button class="btn btn-xs" id="btnGfxBakeList" title="Render every row to Media Pool stills">🧁 Bake List</button>
+                    ${bakeInfo.allowed
+                        ? `<button class="btn btn-xs" id="btnGfxBakeList" title="Render every row to Media Pool stills">🧁 Bake List</button>`
+                        : `<button class="btn btn-xs" id="btnGfxBakeList" disabled title="${esc(bakeInfo.reason)}">⚡ Dynamic Only</button>`
+                    }
                 </div>
             </div>
             ${items.map((row, idx) => `
@@ -758,10 +762,12 @@ function render(container) {
         const onUp = () => {
             window.removeEventListener("pointermove", onMove);
             window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointercancel", onUp);
             render(container);
         };
         window.addEventListener("pointermove", onMove);
         window.addEventListener("pointerup", onUp);
+        window.addEventListener("pointercancel", onUp);
     });
 
     container.querySelector("#selGfxBackdrop")?.addEventListener("change", (e) => {
@@ -950,6 +956,8 @@ function render(container) {
     if (cue && inspectorTab === "list") {
         container.querySelector("#btnGfxAddRow")?.addEventListener("click", () => GfxEngine.addCueItem(cue.id, {}));
         container.querySelector("#btnGfxBakeList")?.addEventListener("click", async () => {
+            const info = GfxEngine.canPrebakeCue(cue);
+            if (!info.allowed) return AppUI.toast(info.reason, "err");
             const res = await GfxEngine.bakeCueList(cue.id);
             AppUI.toast(`Baked ${res.length} item(s) to Media Pool.`, "ok");
         });

@@ -247,7 +247,7 @@ async function runSoak() {
         try { studioWs?.close(); } catch {}
         try { remoteWs?.close(); } catch {}
         try { udpRecv.close(); } catch {}
-        try { await httpRequest(port, "/api/shutdown", "POST"); } catch {}
+        try { await httpRequest(port, "/api/shutdown", "POST", {}); } catch {}
         await new Promise(r => setTimeout(r, 350));
         if (child.exitCode === null) {
             try { child.kill(); } catch {}

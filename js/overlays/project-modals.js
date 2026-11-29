@@ -301,7 +301,8 @@ export function openImportModal(ctx, autoTrigger = null) {
                 const mediaEntries = Object.values(zip.files).filter(f => !f.dir && /\.(png|jpg|jpeg|webp|mp4|webm|mov)$/i.test(f.name));
                 opts.hasMediaFiles = mediaEntries.length > 0;
                 const ok = await importXmlProfile(xmlText, opts);
-                if (ok && opts.mediaPool && mediaEntries.length > 0) {
+                if (!ok) return;
+                if (opts.mediaPool && mediaEntries.length > 0) {
                     for (const entry of mediaEntries) {
                         const blob = await entry.async("blob");
                         const baseName = entry.name.split("/").pop();
@@ -317,7 +318,8 @@ export function openImportModal(ctx, autoTrigger = null) {
             } else {
                 const xmlText = await file.text();
                 opts.hasMediaFiles = false;
-                await importXmlProfile(xmlText, opts);
+                const ok = await importXmlProfile(xmlText, opts);
+                if (!ok) return;
                 state.projectName = file.name.replace(/\.xml$/i, "");
             }
             HistoryManager.reset(true);
@@ -331,29 +333,34 @@ export function openImportModal(ctx, autoTrigger = null) {
     });
 
     folderIn?.addEventListener("change", async (e) => {
-        const files = Array.from(e.target.files || []);
-        const xmlFile = files.find(f => f.name.toLowerCase().endsWith(".xml"));
-        if (!xmlFile) return AppUI.toast("No .xml file found in selected folder.", "err");
-        const opts = readOpts();
-        const imageFiles = files.filter(f => /\.(png|jpg|jpeg|webp|mp4|webm|mov)$/i.test(f.name));
-        opts.hasMediaFiles = imageFiles.length > 0;
-        const ok = await importXmlProfile(await xmlFile.text(), opts);
-        if (ok && opts.mediaPool && imageFiles.length > 0) {
-            for (const imgFile of imageFiles) {
-                const target = state.media.find(m => m.name === imgFile.name);
-                if (target) {
-                    target.url = URL.createObjectURL(imgFile);
-                    target.isPlaceholder = false;
-                    StateStorage.saveMediaAsset(target, imgFile);
+        try {
+            const files = Array.from(e.target.files || []);
+            const xmlFile = files.find(f => f.name.toLowerCase().endsWith(".xml"));
+            if (!xmlFile) return AppUI.toast("No .xml file found in selected folder.", "err");
+            const opts = readOpts();
+            const imageFiles = files.filter(f => /\.(png|jpg|jpeg|webp|mp4|webm|mov)$/i.test(f.name));
+            opts.hasMediaFiles = imageFiles.length > 0;
+            const ok = await importXmlProfile(await xmlFile.text(), opts);
+            if (!ok) return;
+            if (opts.mediaPool && imageFiles.length > 0) {
+                for (const imgFile of imageFiles) {
+                    const target = state.media.find(m => m.name === imgFile.name);
+                    if (target) {
+                        target.url = URL.createObjectURL(imgFile);
+                        target.isPlaceholder = false;
+                        StateStorage.saveMediaAsset(target, imgFile);
+                    }
                 }
             }
+            state.projectName = xmlFile.name.replace(/\.xml$/i, "");
+            HistoryManager.reset(true);
+            StateStorage.saveNow();
+            close();
+            AppUI.toast(`Imported backup folder (${xmlFile.name})`, "ok");
+            AppUI.navigate("switcher");
+        } catch (err) {
+            AppUI.toast(`Import failed: ${err.message}`, "err");
         }
-        state.projectName = xmlFile.name.replace(/\.xml$/i, "");
-        HistoryManager.reset(true);
-        StateStorage.saveNow();
-        close();
-        AppUI.toast(`Imported backup folder (${xmlFile.name})`, "ok");
-        AppUI.navigate("switcher");
     });
 
     if (autoTrigger === "file") setTimeout(() => fileIn?.click(), 50);

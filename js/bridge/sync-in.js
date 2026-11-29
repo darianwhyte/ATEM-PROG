@@ -5,12 +5,14 @@
 // =========================================================================
 
 export const VIDEO_MODE_DIMS = {
-    0: [720, 576, 25], 1: [720, 486, 30], 2: [720, 576, 25], 3: [720, 486, 30],
+    0: [720, 486, 30], 1: [720, 576, 25], 2: [720, 486, 30], 3: [720, 576, 25],
     4: [1280, 720, 50], 5: [1280, 720, 60],
     6: [1920, 1080, 25], 7: [1920, 1080, 30], 8: [1920, 1080, 24], 9: [1920, 1080, 24],
     10: [1920, 1080, 25], 11: [1920, 1080, 30], 12: [1920, 1080, 50], 13: [1920, 1080, 60],
     14: [3840, 2160, 24], 15: [3840, 2160, 24], 16: [3840, 2160, 25],
     17: [3840, 2160, 30], 18: [3840, 2160, 50], 19: [3840, 2160, 60],
+    20: [7680, 4320, 24], 21: [7680, 4320, 24], 22: [7680, 4320, 25],
+    23: [7680, 4320, 30], 24: [7680, 4320, 50], 25: [7680, 4320, 60],
     26: [1920, 1080, 30], 27: [1920, 1080, 60]
 };
 
@@ -122,7 +124,8 @@ export function applyHardwareSnapshot(snap, { fullPull = false, selective = null
             if (me.transitionParams && (fullPull || !!selective || !isOutboundGuarded(`me:${me.index}:tp`))) {
                 target.data.transitionParams ??= { dipSource: "color1", wipePattern: "LeftToRightBar", wipeReverse: false, dveEffect: "PushRight", dveReverse: false };
                 if (me.transitionParams.dipSource !== undefined) {
-                    const dipId = AtemXml.atemNumericToSourceId(me.transitionParams.dipSource) || "color1";
+                    const mappedDip = AtemXml.atemNumericToSourceId(me.transitionParams.dipSource);
+                    const dipId = mappedDip !== undefined && mappedDip !== null ? mappedDip : "color1";
                     if (target.data.transitionParams.dipSource !== dipId) hasStructuralChange = true;
                     target.data.transitionParams.dipSource = dipId;
                 }
@@ -149,7 +152,7 @@ export function applyHardwareSnapshot(snap, { fullPull = false, selective = null
                 if (target.data.previewTransition !== me.previewTransition) hasStructuralChange = true;
                 target.data.previewTransition = me.previewTransition;
             }
-            if (me.transitionPosition && !isOutboundGuarded(`me:${me.index}:pos`)) {
+            if (me.transitionPosition && !isOutboundGuarded(`me:${me.index}:tbar`)) {
                 const tp = me.transitionPosition;
                 if (tp.inTransition) {
                     const rate = Math.max(1, target.data.transitionRate || 25);
@@ -642,7 +645,6 @@ export function handleIncomingStill(msg, ctx = {}) {
                 const existingIdx = state.media.findIndex(m => m.id === slot);
                 if (existingIdx >= 0 && state.media[existingIdx]?.url?.startsWith("blob:")) {
                     URL.revokeObjectURL(state.media[existingIdx].url);
-                    state.media.splice(existingIdx, 1);
                 }
                 const mediaItem = {
                     id: slot,
@@ -653,7 +655,8 @@ export function handleIncomingStill(msg, ctx = {}) {
                     scaleX: canvas.width / state.canvas.width,
                     scaleY: canvas.height / state.canvas.height
                 };
-                state.media.push(mediaItem);
+                if (existingIdx >= 0) state.media[existingIdx] = mediaItem;
+                else state.media.push(mediaItem);
                 state.media.sort((a, b) => a.id - b.id);
                 if (typeof StateStorage !== "undefined") {
                     StateStorage.saveMediaAsset(mediaItem, blob);

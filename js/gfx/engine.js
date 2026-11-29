@@ -16,7 +16,9 @@ import {
     convertVisualTemplateToHtml,
     normalizeCueTransform,
     resolveCueFields,
-    renderCueHtml
+    renderCueHtml,
+    sanitizeCustomHtml,
+    canPrebakeCue
 } from "./templates.js";
 import {
     getScratchSlotPair,
@@ -28,6 +30,7 @@ import {
 } from "./rasterizer.js";
 import {
     broadcastGfxState,
+    registerStateProvider,
     openLiveOutputWindow,
     openFillAndKeyPair,
     getLiveOutputUrl
@@ -36,6 +39,7 @@ import {
 const _listeners = new Set();
 const _autoOutTimers = new Map();
 const _cycleCounters = new Map();
+const _sessionId = `gfx_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 let _tickInterval = null;
 let _pollTimer = null;
 let _seq = 0;
@@ -173,6 +177,7 @@ function getSnapshot(updateHint = null) {
         });
     });
     return {
+        sessionId: _sessionId,
         seq: ++_seq,
         ts: Date.now(),
         theme: { ...g.theme },
@@ -378,21 +383,36 @@ function updateCue(cueId, patch = {}) {
     cue.bakedSlotId = null;
 
     // Clear previous live slot if cue moved to another output or channel
+    let wasClearedLive = false;
     if (prevOut !== cue.outputId || prevCh !== cue.channelId) {
         const prevSlot = getSlot(prevOut, prevCh);
         if (prevSlot.onAirCueId === cueId) {
+            wasClearedLive = true;
+            clearAutoOut(getSlotKey(prevOut, prevCh));
             prevSlot.onAirCueId = null;
             prevSlot.state = "off";
+            prevSlot.revision = (prevSlot.revision || 0) + 1;
             syncLegacyChannelMirror(prevSlot);
+            if (getOutputMode() === "webpage") {
+                syncOutputAtemTarget(getOutput(prevOut), false);
+            }
         }
     }
 
     const slot = getSlot(cue.outputId, cue.channelId);
     const isLive = slot?.state === "on" && slot.onAirCueId === cueId;
+    if (isLive && Number(cue.cycleSec) > 0 && Array.isArray(cue.items) && cue.items.length > 1) {
+        _ensureTickLoop();
+    }
+    const structuralPatchKeys = new Set(["showClock", "showProgress", "colorA", "colorB", "cardOpacity", "backdropOpacity", "position"]);
+    const hasStructuralFieldPatch = patch.fields && Object.keys(patch.fields).some(k => structuralPatchKeys.has(k));
+    const hintMode = (hasStructuralFieldPatch || patch.overrides || patch.templateId)
+        ? ((cue.updateMode || "partial") === "partial" ? "rerender" : "full")
+        : (cue.updateMode || "partial");
     notify({
         reason: "gfxCueUpdate",
-        broadcast: isLive,
-        updateHint: isLive ? { outputId: cue.outputId, channelId: cue.channelId, mode: cue.updateMode || "partial" } : null
+        broadcast: isLive || wasClearedLive,
+        updateHint: isLive ? { outputId: cue.outputId, channelId: cue.channelId, mode: hintMode } : null
     });
     return cue;
 }
@@ -447,7 +467,13 @@ function addCueItem(cueId, row = {}) {
     });
     Object.assign(newRow, row);
     cue.items.push(newRow);
-    notify({ reason: "gfxListAdd", broadcast: false });
+    const slot = getSlot(cue.outputId, cue.channelId);
+    const isLiveTicker = slot?.state === "on" && slot?.onAirCueId === cueId && cue.templateId === "ticker-crawl";
+    notify({
+        reason: "gfxListAdd",
+        broadcast: isLiveTicker,
+        updateHint: isLiveTicker ? { outputId: cue.outputId, channelId: cue.channelId, mode: "rerender" } : null
+    });
     return newRow;
 }
 
@@ -458,11 +484,12 @@ function updateCueItem(cueId, itemIdx, patch = {}) {
     Object.assign(item, patch);
     delete item.bakedSlotId;
     const slot = getSlot(cue.outputId, cue.channelId);
-    const isLive = slot?.state === "on" && slot?.onAirCueId === cueId && cue.activeItemIndex === itemIdx;
+    const isLive = slot?.state === "on" && slot?.onAirCueId === cueId && (cue.activeItemIndex === itemIdx || cue.templateId === "ticker-crawl");
+    const mode = cue.templateId === "ticker-crawl" ? "rerender" : (cue.updateMode || "partial");
     notify({
         reason: "gfxListUpdate",
         broadcast: isLive,
-        updateHint: isLive ? { outputId: cue.outputId, channelId: cue.channelId, mode: cue.updateMode || "partial" } : null
+        updateHint: isLive ? { outputId: cue.outputId, channelId: cue.channelId, mode } : null
     });
     return item;
 }
@@ -472,7 +499,14 @@ function deleteCueItem(cueId, itemIdx) {
     if (!cue || !Array.isArray(cue.items) || itemIdx < 0 || itemIdx >= cue.items.length) return false;
     cue.items.splice(itemIdx, 1);
     if (cue.activeItemIndex >= cue.items.length) cue.activeItemIndex = Math.max(0, cue.items.length - 1);
-    notify({ reason: "gfxListDelete", broadcast: false });
+    const slot = getSlot(cue.outputId, cue.channelId);
+    const isLive = slot?.state === "on" && slot?.onAirCueId === cueId && (cue.templateId === "ticker-crawl" || cue.activeItemIndex === itemIdx);
+    const mode = cue.templateId === "ticker-crawl" ? "rerender" : (cue.updateMode || "partial");
+    notify({
+        reason: "gfxListDelete",
+        broadcast: isLive,
+        updateHint: isLive ? { outputId: cue.outputId, channelId: cue.channelId, mode } : null
+    });
     return true;
 }
 
@@ -511,7 +545,14 @@ function importCueItemsFromText(cueId, rawText, { replace = false } = {}) {
 
     cue.items = replace ? parsed : [...(cue.items || []), ...parsed];
     if (cue.activeItemIndex >= cue.items.length) cue.activeItemIndex = 0;
-    notify({ reason: "gfxListImport", broadcast: false });
+    const slot = getSlot(cue.outputId, cue.channelId);
+    const isLive = slot?.state === "on" && slot?.onAirCueId === cueId && (cue.templateId === "ticker-crawl" || replace);
+    const mode = cue.templateId === "ticker-crawl" ? "rerender" : (cue.updateMode || "partial");
+    notify({
+        reason: "gfxListImport",
+        broadcast: isLive,
+        updateHint: isLive ? { outputId: cue.outputId, channelId: cue.channelId, mode } : null
+    });
     return parsed.length;
 }
 
@@ -519,16 +560,20 @@ function syncTimerFromRowIfNeeded(cue, row) {
     const g = ensureGfxState();
     const tpl = getTemplate(cue.templateId);
     if (!tpl.hasTimer || !row) return;
+    const hasRowTimeRange = !!(row.startTime && row.endTime);
+    const hasRowDurationStr = row.duration !== undefined && String(row.duration).trim() !== "";
+    const hasRowDurationSec = row.durationSec !== undefined && row.durationSec !== null && row.durationSec !== "";
+    if (!hasRowTimeRange && !hasRowDurationStr && !hasRowDurationSec) return;
     const cur = _ensureTimer(cue.id);
     let dur = cur.durationSec;
-    if (row.startTime && row.endTime) {
+    if (hasRowTimeRange) {
         const gap = computeGapSec(row.startTime, row.endTime);
         if (gap > 0) dur = gap;
         cur.startTime = row.startTime;
         cur.endTime = row.endTime;
-    } else if (row.duration !== undefined && String(row.duration).trim() !== "") {
+    } else if (hasRowDurationStr) {
         dur = Math.max(0, parseDurationToSec(row.duration));
-    } else if (row.durationSec !== undefined) {
+    } else if (hasRowDurationSec) {
         dur = Math.max(0, parseDurationToSec(row.durationSec));
     }
     g.timers[cue.id] = {
@@ -655,8 +700,9 @@ function outSlot(outputId, channelId) {
     });
     if (mode === "webpage") {
         syncOutputAtemTarget(outObj, false);
-    } else if (slot.channelId === "main") {
-        clearPathA(g.output);
+    } else {
+        const anyStillOn = Object.values(g.liveSlots || {}).some(s => s?.state === "on" && s.onAirCueId);
+        if (!anyStillOn) clearPathA(g.output);
     }
     return true;
 }
@@ -860,7 +906,11 @@ function updateCustomTemplate(tplId, patch = {}) {
         if (!s || s.state !== "on" || !s.onAirCueId) return false;
         return getCue(s.onAirCueId)?.templateId === tplId;
     });
-    notify({ reason: "gfxCustomTpl", broadcast: anyLiveUsing });
+    notify({
+        reason: "gfxCustomTpl",
+        broadcast: anyLiveUsing,
+        updateHint: anyLiveUsing ? { mode: "rerender", all: true } : null
+    });
     return tpl;
 }
 
@@ -930,7 +980,7 @@ function importCustomTemplatesJson(rawInput) {
             id = `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
         }
         usedIds.add(id);
-        const safeHtml = String(raw.html || "").replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "");
+        const safeHtml = sanitizeCustomHtml(raw.html || "");
         const tpl = {
             id,
             name: String(raw.name || `Imported Design ${g.customTemplates.length + imported.length + 1}`).trim(),
@@ -1281,7 +1331,7 @@ function applyExternalData(dataObj, { replace = false } = {}) {
         reason: "gfxDataFeed",
         persist: false,
         broadcast: sendLive,
-        updateHint: liveSlots[0] ? { outputId: liveSlots[0].outputId, channelId: liveSlots[0].channelId, mode: "partial" } : null
+        updateHint: liveSlots.length > 0 ? { mode: "partial", all: true } : null
     });
     return true;
 }
@@ -1319,7 +1369,11 @@ function updateTheme(patch = {}) {
     const g = ensureGfxState();
     g.theme = { ...(g.theme || {}), ...patch };
     const anyLive = Object.values(g.liveSlots || {}).some(s => s?.state === "on");
-    notify({ reason: "gfxTheme", broadcast: anyLive });
+    notify({
+        reason: "gfxTheme",
+        broadcast: anyLive,
+        updateHint: anyLive ? { mode: "rerender", all: true } : null
+    });
 }
 
 function updateOutput(patch = {}) {
@@ -1332,6 +1386,7 @@ async function bakeCueList(cueId) {
     const g = ensureGfxState();
     const cue = getCue(cueId);
     if (!cue) return [];
+    if (!canPrebakeCue(cue, getTemplate(cue.templateId)).allowed) return [];
     const res = await bakeCueListToMediaPool(cue, g.theme, {
         timer: g.timers[cue.id] || null,
         nowMs: Date.now(),
@@ -1344,7 +1399,9 @@ async function bakeCueList(cueId) {
 
 async function bakeAllCues() {
     const g = ensureGfxState();
-    const res = await bakeAllCuesToMediaPool(g.cues, g.theme, {
+    const eligible = g.cues.filter(c => canPrebakeCue(c, getTemplate(c.templateId)).allowed);
+    const res = await bakeAllCuesToMediaPool(eligible, g.theme, {
+        timers: g.timers,
         nowMs: Date.now(),
         dataFeedData: g.dataFeed?.data || {},
         customTemplates: g.customTemplates
@@ -1352,6 +1409,18 @@ async function bakeAllCues() {
     notify({ reason: "gfxBaked", broadcast: false });
     return res;
 }
+
+function resumeBackgroundLoops() {
+    const g = ensureGfxState();
+    if (_hasActiveTickWork()) _ensureTickLoop();
+    if (g.dataFeed?.enabled && g.dataFeed?.url && typeof setInterval !== "undefined" && !_pollTimer) {
+        const ms = Math.max(500, Number(g.dataFeed.pollMs) || 3000);
+        pollDataFeedNow();
+        _pollTimer = setInterval(pollDataFeedNow, ms);
+    }
+}
+
+registerStateProvider(() => getSnapshot(null));
 
 const GfxEngine = {
     GFX_TEMPLATES,
@@ -1436,6 +1505,12 @@ const GfxEngine = {
     },
     bakeCueList,
     bakeAllCues,
+    canPrebakeCue: (cueOrId) => {
+        const cue = typeof cueOrId === "string" ? getCue(cueOrId) : cueOrId;
+        if (!cue) return { allowed: false, reason: "Cue not found." };
+        return canPrebakeCue(cue, getTemplate(cue.templateId));
+    },
+    resumeBackgroundLoops,
     openLiveOutputWindow,
     openFillAndKeyPair,
     getLiveOutputUrl

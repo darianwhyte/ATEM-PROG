@@ -127,6 +127,21 @@ const StateStorage = (() => {
         });
     }
 
+    async function clearThumbnails() {
+        const db = await openDB();
+        if (!db) return false;
+        return new Promise((resolve) => {
+            try {
+                const tx = db.transaction(STORE_THUMBS, "readwrite");
+                tx.objectStore(STORE_THUMBS).clear();
+                tx.oncomplete = () => resolve(true);
+                tx.onerror = () => resolve(false);
+            } catch {
+                resolve(false);
+            }
+        });
+    }
+
     async function saveThumbnail(sourceType, resourceId, dataUrl) {
         if (!_enabled || !sourceType || resourceId === undefined) return false;
         const db = await openDB();
@@ -557,6 +572,20 @@ const StateStorage = (() => {
             // 4. Restore embedded Input/Output Thumbnails if provided
             let thumbCount = 0;
             if (Array.isArray(parsed.thumbnails)) {
+                Object.values(state.inputs || {}).forEach(inp => {
+                    if (inp) {
+                        inp.thumbnail = null;
+                        delete inp.thumbnailImage;
+                    }
+                });
+                Object.values(state.outputs || {}).forEach(out => {
+                    if (out) {
+                        out.thumbnail = null;
+                        delete out.thumbnailImage;
+                    }
+                });
+                await clearThumbnails();
+
                 for (const rec of parsed.thumbnails) {
                     if (!rec || typeof rec.dataUrl !== "string") continue;
                     let target = null;

@@ -549,6 +549,312 @@ const AtemSyncTestSuite = (() => {
                             AtemBridge._detachMockTransport();
                         }
                     }
+                },
+                {
+                    name: "Regression: clip upload seek verifies readiness & gfx-output unmounts removed channels/outputs",
+                    async fn() {
+                        // 1. Video seek & frame-readiness verification in js/bridge/sync-out.js
+                        const { seekVideoToTime, waitForVideoFrameReady } = await import(new URL("js/bridge/sync-out.js", location.href).href);
+
+                        function makeMockVideo({ initialReadyState = 2, duration = 2, seekBehavior = "ok" } = {}) {
+                            const vid = new EventTarget();
+                            let curTime = 0;
+                            vid.readyState = initialReadyState;
+                            vid.seeking = false;
+                            vid.duration = duration;
+                            Object.defineProperty(vid, "currentTime", {
+                                get() { return curTime; },
+                                set(v) {
+                                    if (seekBehavior === "stuck") {
+                                        vid.seeking = true;
+                                        return;
+                                    }
+                                    if (seekBehavior === "wrongTime") {
+                                        vid.seeking = false;
+                                        vid.readyState = 2;
+                                        setTimeout(() => vid.dispatchEvent(new Event("seeked")), 5);
+                                        return;
+                                    }
+                                    if (seekBehavior === "lowReadyState") {
+                                        curTime = v;
+                                        vid.seeking = false;
+                                        vid.readyState = 1;
+                                        setTimeout(() => vid.dispatchEvent(new Event("seeked")), 5);
+                                        return;
+                                    }
+                                    vid.seeking = true;
+                                    setTimeout(() => {
+                                        curTime = v;
+                                        vid.seeking = false;
+                                        vid.readyState = 2;
+                                        vid.dispatchEvent(new Event("seeked"));
+                                    }, 10);
+                                }
+                            });
+                            return vid;
+                        }
+
+                        // Case A: stuck seek times out & rejects instead of capturing stale frame
+                        let rejectedStuck = false;
+                        try {
+                            await seekVideoToTime(makeMockVideo({ seekBehavior: "stuck" }), 0.5, { timeoutMs: 40 });
+                        } catch {
+                            rejectedStuck = true;
+                        }
+                        assert(rejectedStuck, "seekVideoToTime rejects when seeked never fires / seeking remains true");
+
+                        // Case B: seeked fires with stale currentTime or low readyState -> rejects
+                        let rejectedWrongTime = false;
+                        try {
+                            await seekVideoToTime(makeMockVideo({ seekBehavior: "wrongTime" }), 0.5, { timeoutMs: 40 });
+                        } catch {
+                            rejectedWrongTime = true;
+                        }
+                        assert(rejectedWrongTime, "seekVideoToTime rejects when seeked fires without reaching target currentTime");
+
+                        let rejectedLowReady = false;
+                        try {
+                            await seekVideoToTime(makeMockVideo({ seekBehavior: "lowReadyState" }), 0.5, { timeoutMs: 40 });
+                        } catch {
+                            rejectedLowReady = true;
+                        }
+                        assert(rejectedLowReady, "seekVideoToTime rejects when readyState < 2 after seeked");
+
+                        // Case C & D: valid seek resolves & frame 0 at readyState >= 2 resolves immediately
+                        const okVid = makeMockVideo({ seekBehavior: "ok" });
+                        await waitForVideoFrameReady(okVid, { timeoutMs: 40 });
+                        await seekVideoToTime(okVid, 0, { timeoutMs: 40 });
+                        await seekVideoToTime(okVid, 0.5, { timeoutMs: 250 });
+                        assert(Math.abs(okVid.currentTime - 0.5) < 0.01 && !okVid.seeking && okVid.readyState >= 2, "seekVideoToTime settles only when target frame is decoded");
+
+                        // 2. Removed GFX channels & outputs unmount cleanly in gfx-output.html
+                        const iframe = document.createElement("iframe");
+                        iframe.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:640px;height:360px;";
+                        iframe.src = "gfx-output.html?out=all&bc=0&ws=0";
+                        document.body.appendChild(iframe);
+                        try {
+                            const waitStart = Date.now();
+                            while (Date.now() - waitStart < 3500) {
+                                if (typeof iframe.contentWindow?.__applyGfxState === "function") break;
+                                await new Promise(r => setTimeout(r, 40));
+                            }
+                            assert(typeof iframe.contentWindow?.__applyGfxState === "function", "gfx-output.html initialized __applyGfxState");
+
+                            const cueMain = { id: "cue_m", templateId: "lower-third", animIn: "none", animOut: "none", updateMode: "partial", fields: { headline: "Main Cue", subline: "Live" } };
+                            const cueBug = { id: "cue_b", templateId: "bug-badge", animIn: "none", animOut: "fade", updateMode: "partial", fields: { text: "LIVE" } };
+                            iframe.contentWindow.__applyGfxState({
+                                channels: [{ id: "ch_main", name: "Main" }, { id: "ch_bug", name: "Bug" }],
+                                outputs: [{ id: "program", name: "Program" }, { id: "aux1", name: "AUX 1" }],
+                                cues: [cueMain, cueBug],
+                                liveSlots: {
+                                    "program:ch_main": { outputId: "program", channelId: "ch_main", state: "on", onAirCueId: "cue_m" },
+                                    "program:ch_bug": { outputId: "program", channelId: "ch_bug", state: "on", onAirCueId: "cue_b" },
+                                    "aux1:ch_main": { outputId: "aux1", channelId: "ch_main", state: "on", onAirCueId: "cue_m" }
+                                }
+                            });
+
+                            const doc = iframe.contentDocument;
+                            assertEqual(doc.querySelectorAll("#gfxStageRoot .gfx-channel-slot").length, 3, "Mounted all 3 initial channel/output slots");
+
+                            // Remove ch_bug from channels and aux1 from outputs (leave stale aux1:ch_main in liveSlots to verify filtering)
+                            iframe.contentWindow.__applyGfxState({
+                                channels: [{ id: "ch_main", name: "Main" }],
+                                outputs: [{ id: "program", name: "Program" }],
+                                cues: [cueMain, cueBug],
+                                liveSlots: {
+                                    "program:ch_main": { outputId: "program", channelId: "ch_main", state: "on", onAirCueId: "cue_m" },
+                                    "aux1:ch_main": { outputId: "aux1", channelId: "ch_main", state: "on", onAirCueId: "cue_m" }
+                                }
+                            });
+
+                            await new Promise(r => setTimeout(r, 420));
+                            const remaining = Array.from(doc.querySelectorAll("#gfxStageRoot .gfx-channel-slot"));
+                            assertEqual(remaining.length, 1, "Unmounted removed GFX channel and removed output slots");
+                            assertEqual(remaining[0].dataset.channel, "program:ch_main", "Retained active program:ch_main slot only");
+                        } finally {
+                            iframe.remove();
+                        }
+                    }
+                },
+                {
+                    name: "Batch 2 regressions: Audio History undo, AtemActions validation/OSC indices & CueStack deleteCue abort",
+                    async fn() {
+                        const { AudioMixerEngine } = await import(new URL("js/audio/engine.js", location.href).href);
+                        const { CueStackEngine } = await import(new URL("js/cuestack/engine.js", location.href).href);
+                        const { AtemActions } = await import(new URL("js/core/actions.js", location.href).href);
+
+                        // 1. Offline audio channel settings survive HistoryManager undo/redo
+                        resetFresh("ATEM Mini Pro");
+                        AudioMixerEngine.ensureState();
+                        AudioMixerEngine.setChannelGain("1", -12.5);
+                        AudioMixerEngine.setChannelMixOption("1", "on");
+                        HistoryManager.checkpoint();
+                        AudioMixerEngine.setChannelGain("1", 0);
+                        HistoryManager.undo();
+                        const ch1 = AudioMixerEngine.ensureState().channels["1"];
+                        assertEqual(ch1.gainDb, -12.5, "Offline audio gainDb preserved across Undo");
+                        assertEqual(ch1.mixOption, "on", "Offline audio mixOption preserved across Undo");
+
+                        // 2. AtemActions OSC zero/non-numeric rejection & invalid gain/source rejections
+                        assertEqual(AtemActions.parseOscPath("/atem/me/0/cut"), null, "OSC rejects 0-based /atem/me/0/cut");
+                        assertEqual(AtemActions.parseOscPath("/atem/me/foo/cut"), null, "OSC rejects non-numeric /atem/me/foo/cut");
+                        assertEqual(AtemActions.parseOscPath("/atem/dsk/0/onair", [1]), null, "OSC rejects /atem/dsk/0/onair");
+                        const badGainRes = AtemActions.dispatch({ type: "audio.setMasterGain", gainDb: "not-a-number" });
+                        assertEqual(badGainRes.ok, false, "Non-finite audio.setMasterGain rejected without muting to -100 dB");
+                        const badAuxRes = AtemActions.dispatch({ type: "aux.setSource", aux: 1, source: "output1" });
+                        assertEqual(badAuxRes.ok, false, "Rejected self-routed aux.setSource returns ok: false");
+
+                        // 3. CueStackEngine deleteCue aborts pending cue.wait before firing later actions
+                        const targetMe = state.workspaces.find(w => w.type === "me" && w.resourceId === 0);
+                        targetMe.data.source = "input1";
+                        const c = CueStackEngine.addCue({
+                            number: "99",
+                            title: "Delete Abort Test",
+                            actions: [
+                                { type: "cue.wait", ms: 200 },
+                                { type: "me.setProgram", me: 0, source: "input4" }
+                            ]
+                        });
+                        const firePromise = CueStackEngine.fireCue(c.id);
+                        await sleep(20);
+                        CueStackEngine.deleteCue(c.id);
+                        const fireRes = await firePromise;
+                        assertEqual(fireRes.aborted, true, "Deleting a cue during cue.wait marks execution aborted");
+                        assertEqual(targetMe.data.source, "input1", "Deleted cue did not fire post-wait action");
+                    }
+                },
+                {
+                    name: "Batch 3 regressions: XSS sanitizer, pre-bake gating, gfx-output seq/signature dedupe, scratch boundary & DVE transitions",
+                    async fn() {
+                        const { sanitizeCustomHtml, canPrebakeCue, renderCueHtml } = await import(new URL("js/gfx/templates.js", location.href).href);
+                        const { bakeCueListToMediaPool } = await import(new URL("js/gfx/rasterizer.js", location.href).href);
+
+                        // 1. Custom HTML/Visual XSS hardening + self-closing img
+                        const dirty = '<img src="x"onerror="alert(1)"><svg/onload=alert(1)><scr<script></script>ipt>alert(2)</script><iframe src="javascript:alert(3)"></iframe><a href="javascript:alert(4)">click</a><div>Safe</div>';
+                        const cleaned = sanitizeCustomHtml(dirty);
+                        const tmpSan = document.createElement("div");
+                        tmpSan.innerHTML = cleaned;
+                        assert(!tmpSan.querySelector("script,iframe,object,embed"), "sanitizeCustomHtml removes script and iframe elements");
+                        const hasEventAttr = Array.from(tmpSan.querySelectorAll("*")).some(el =>
+                            Array.from(el.attributes).some(a => a.name.toLowerCase().startsWith("on") || /javascript:/i.test(a.value))
+                        );
+                        assert(!hasEventAttr, "sanitizeCustomHtml strips all on* event attributes (even quote-adjacent/slash-separated) and javascript: URLs");
+                        assert(cleaned.includes("<div>Safe</div>"), "sanitizeCustomHtml preserves safe DOM");
+
+                        const visOut = renderCueHtml(
+                            { id: "c_vis", templateId: "vis_test", fields: { headline: "OK" } },
+                            { logoDataUrl: "data:image/png;base64,AA==" },
+                            {
+                                customTemplates: [{
+                                    id: "vis_test",
+                                    kind: "visual",
+                                    elements: [
+                                        { kind: "image", x: 0, y: 0, w: 10, h: 10 },
+                                        { kind: "text", x: 10, y: 10, w: 50, h: 10, text: "<img src=x onerror=alert(1)> {{headline}}" }
+                                    ]
+                                }]
+                            }
+                        );
+                        assert(!visOut.html.includes("<img src=x"), "renderCustomVisualTemplate escapes raw HTML inside el.text");
+                        assert(/<img[^>]*\/>/.test(visOut.html), "Visual image tag is self-closed for XHTML foreignObject");
+
+                        // 2. Dynamic-only pre-bake gating
+                        assertEqual(canPrebakeCue({ templateId: "countdown-timer", fields: {} }).allowed, false, "countdown-timer cannot be pre-baked");
+                        assertEqual(canPrebakeCue({ templateId: "ticker-crawl", fields: {} }).allowed, false, "ticker-crawl cannot be pre-baked");
+                        assertEqual(canPrebakeCue({ templateId: "scoreboard-bar", fields: {} }).allowed, false, "scoreboard-bar cannot be pre-baked");
+                        assertEqual(canPrebakeCue({ templateId: "corner-bug", fields: { showClock: true } }).allowed, false, "corner-bug with live clock cannot be pre-baked");
+                        assertEqual(canPrebakeCue({ templateId: "lower-third-clean", fields: { title: "{{feed.speaker}}" } }).allowed, false, "feed-bound cue cannot be pre-baked");
+                        assertEqual(canPrebakeCue({ templateId: "lower-third-clean", fields: { title: "Host" } }).allowed, true, "Static lower-third-clean can be pre-baked");
+                        assertEqual(canPrebakeCue({ templateId: "agenda-overlay", fields: { heading: "Schedule" } }).allowed, true, "Static agenda-overlay can be pre-baked");
+
+                        // 3. bakeCueListToMediaPool skips final scratch slot 19 without overwriting it
+                        resetFresh("ATEM Mini Pro");
+                        state.gfx = createDefaultGfxState();
+                        state.gfx.output.pingPongSlots = [18, 19];
+                        const bakeCue = {
+                            id: "bake_boundary",
+                            templateId: "lower-third-clean",
+                            name: "Boundary",
+                            fields: { title: "A" },
+                            items: [{ title: "Item 1" }, { title: "Item 2" }]
+                        };
+                        const bakedBoundary = await bakeCueListToMediaPool(bakeCue, state.gfx.theme, { nowMs: Date.now() }, 18);
+                        assertEqual(bakedBoundary.length, 0, "bakeCueListToMediaPool skips reserved scratch slots 18 and 19 cleanly");
+
+                        // 4. Stepping agenda-overlay items preserves running timer
+                        const agendaCue = GfxEngine.getCue("cue_agenda_1");
+                        if (agendaCue && Array.isArray(agendaCue.items) && agendaCue.items.length > 0) {
+                            const tBefore = GfxEngine.ensureGfxState().timers[agendaCue.id];
+                            if (tBefore) {
+                                tBefore.remainingSec = 123;
+                                tBefore.running = true;
+                                tBefore.startedAt = Date.now();
+                                await GfxEngine.stepCueItem(agendaCue.id, 1, { takeIfLive: false });
+                                assertEqual(GfxEngine.ensureGfxState().timers[agendaCue.id].remainingSec, 123, "Stepping agenda-overlay items preserves running timer");
+                            }
+                        }
+
+                        // 5. DVE transitions reverse / SqueezeTop / GraphicLogoWipe execute cleanly
+                        const mkCanv = () => { const c = document.createElement("canvas"); c.width = 64; c.height = 36; return c; };
+                        const outC = mkCanv(), pgmC = mkCanv(), pvwC = mkCanv();
+                        CanvasRenderer.compositeTransition(outC, pgmC, pvwC, 0.5, "DVE", { dveEffect: "PushRight", dveReverse: true });
+                        CanvasRenderer.compositeTransition(outC, pgmC, pvwC, 0.5, "DVE", { dveEffect: "SqueezeTop", dveReverse: false });
+                        CanvasRenderer.compositeTransition(outC, pgmC, pvwC, 0.5, "DVE", { dveEffect: "SqueezeTop", dveReverse: true });
+                        CanvasRenderer.compositeTransition(outC, pgmC, pvwC, 0.5, "DVE", { dveEffect: "GraphicLogoWipe", dveReverse: false });
+
+                        // 6. gfx-output.html deduplicates duplicate seq and avoids re-animating unchanged full-mode cues
+                        const iframe = document.createElement("iframe");
+                        iframe.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:640px;height:360px;";
+                        iframe.src = "gfx-output.html?out=all&bc=0&ws=0";
+                        document.body.appendChild(iframe);
+                        try {
+                            const waitStart = Date.now();
+                            while (Date.now() - waitStart < 5000) {
+                                if (typeof iframe.contentWindow?.__applyGfxState === "function") break;
+                                await sleep(40);
+                            }
+                            assert(typeof iframe.contentWindow?.__applyGfxState === "function", "gfx-output.html initialized __applyGfxState");
+
+                            const fullCue = { id: "c_full", templateId: "lower-third", animIn: "fade", animOut: "fade", updateMode: "full", fields: { title: "Speaker A", subtitle: "Keynote" } };
+                            const bugCue = { id: "c_bug", templateId: "corner-bug", animIn: "none", animOut: "none", updateMode: "partial", fields: { label: "LIVE 1", showClock: false } };
+                            const basePayload = {
+                                sessionId: "sess_dedupe",
+                                seq: 1,
+                                channels: [{ id: "main", name: "Main" }, { id: "bug", name: "Bug" }],
+                                outputs: [{ id: "program", name: "Program" }],
+                                cues: [fullCue, bugCue],
+                                liveSlots: {
+                                    "program:main": { outputId: "program", channelId: "main", state: "on", onAirCueId: "c_full", revision: 1 },
+                                    "program:bug": { outputId: "program", channelId: "bug", state: "on", onAirCueId: "c_bug", revision: 1 }
+                                }
+                            };
+                            iframe.contentWindow.__applyGfxState(basePayload);
+                            const doc = iframe.contentDocument;
+                            const wrap1 = doc.querySelector('[data-channel="program:main"] .gfx-cue-wrap');
+                            assert(wrap1 && !wrap1.className.includes("gfx-anim-out-"), "Initial take mounted full-mode cue in anim-in state");
+
+                            // Duplicate sessionId + seq must be ignored
+                            iframe.contentWindow.__applyGfxState(basePayload);
+                            const wrapAfterDup = doc.querySelector('[data-channel="program:main"] .gfx-cue-wrap');
+                            assert(!wrapAfterDup.className.includes("gfx-anim-out-"), "Duplicate seq did not trigger exit animation on full-mode cue");
+
+                            // Next seq updating only bug channel must NOT animate out unchanged full-mode cue
+                            iframe.contentWindow.__applyGfxState({
+                                ...basePayload,
+                                seq: 2,
+                                cues: [fullCue, { ...bugCue, fields: { label: "LIVE 2", showClock: false } }],
+                                liveSlots: {
+                                    ...basePayload.liveSlots,
+                                    "program:bug": { outputId: "program", channelId: "bug", state: "on", onAirCueId: "c_bug", revision: 2 }
+                                }
+                            });
+                            const wrapAfterBugEdit = doc.querySelector('[data-channel="program:main"] .gfx-cue-wrap');
+                            assert(!wrapAfterBugEdit.className.includes("gfx-anim-out-"), "Unchanged full-mode cue did not animate out when bug channel updated");
+                            assert(doc.querySelector('[data-channel="program:bug"]').textContent.includes("LIVE 2"), "Bug channel updated cleanly");
+                        } finally {
+                            iframe.remove();
+                        }
+                    }
                 }
             ]
         }
