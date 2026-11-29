@@ -179,3 +179,8 @@
     width: 100%;
     accent-color: var(--accent);
 }
+
+@media (max-width: 780px) {
+    .aud-deck { grid-template-columns: minmax(0, 1fr) 148px; }
+    .aud-strip { flex: 0 0 116px; }
+}

@@ -553,7 +553,7 @@ const ViewSwitcher = (() => {
                                 <button class="btn btn-xs" data-sw-clip-stop="${item.id}" title="Stop & rewind clip to 0:00">⏹</button>
                             </div>
                         `).join("")}
-                        ${!activeClips.length && switcherTabMode !== "custom" ? `<span class="muted" style="font-size:11px;">Space=CUT · Enter=AUTO${proMode ? " · Shift+1–9=Armed Bus Pages" : ""}</span>` : ""}
+                        ${!activeClips.length && switcherTabMode !== "custom" ? `<span class="muted sw-shortcut-hint" style="font-size:11px;">Space=CUT · Enter=AUTO${proMode ? " · Shift+1–9=Armed Bus Pages" : ""}</span>` : ""}
                     </div>
                     <div class="field-row" style="gap:6px; flex-wrap:wrap;">
                         ${(proMode && !isShowMode && !isGridLocked) ? `<button class="btn btn-sm btn-accent-soft" id="btnSwAddRegion" data-sw-add-region title="Add a colored background grouping region">+ Region</button>` : ""}
@@ -578,7 +578,7 @@ const ViewSwitcher = (() => {
                 </div>
 
                 ${(showLayoutMenu && !isShowMode) ? `
-                    <div style="padding:10px 16px; background:var(--bg-elevated); border-bottom:1px solid var(--border); display:flex; flex-direction:column; gap:10px;">
+                    <div class="sw-layout-drawer" style="padding:10px 16px; background:var(--bg-elevated); border-bottom:1px solid var(--border); display:flex; flex-direction:column; gap:10px;">
                         ${switcherTabMode === "custom" ? `
                             <div class="field-row" style="gap:14px; flex-wrap:wrap; align-items:center;">
                                 <span class="section-label">M/E Panels</span>

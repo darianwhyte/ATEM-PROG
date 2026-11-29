@@ -169,23 +169,37 @@ pre,
 }
 
 .topbar {
-    height: 48px;
+    min-height: 46px;
+    height: auto;
     flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 0 16px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 5px 12px;
     background: var(--bg-surface);
     border-bottom: 1px solid var(--border);
+    overflow: visible;
     z-index: 30;
 }
 
-.topbar-left, .topbar-right {
+.topbar-left {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
+    flex: 1 1 auto;
     min-width: 0;
+}
+
+.topbar-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex: 0 1 auto;
+    min-width: 0;
+    flex-wrap: wrap;
 }
 
 .brand-btn {
@@ -201,6 +215,8 @@ pre,
     cursor: pointer;
     padding: 5px 8px;
     border-radius: var(--radius-sm);
+    white-space: nowrap;
+    flex-shrink: 0;
     transition: background 0.14s;
 }
 .brand-btn:hover { background: var(--bg-hover); }
@@ -221,7 +237,13 @@ pre,
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     padding: 3px;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex-shrink: 1;
+    min-width: 0;
 }
+.nav-tabs::-webkit-scrollbar { display: none; }
 
 .nav-tab {
     background: transparent;
@@ -230,9 +252,10 @@ pre,
     font-family: inherit;
     font-size: 12px;
     font-weight: 600;
-    padding: 5px 12px;
+    padding: 4px 9px;
     border-radius: var(--radius-sm);
     cursor: pointer;
+    flex-shrink: 0;
     transition: color 0.14s, background 0.14s;
     white-space: nowrap;
 }
@@ -246,9 +269,10 @@ pre,
 .pill-btn {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    height: 30px;
-    padding: 0 11px;
+    gap: 5px;
+    height: 28px;
+    padding: 0 9px;
+    max-width: 100%;
     background: var(--bg-elevated);
     border: 1px solid var(--border);
     border-radius: 99px;
@@ -291,7 +315,7 @@ pre,
     border: 1px solid var(--pgm-border);
     font-size: 11px;
     font-weight: 600;
-    color: #fca5a5;
+    color: var(--pgm-text);
 }
 
 .save-dot-label {
@@ -301,6 +325,8 @@ pre,
     align-items: center;
     gap: 5px;
     padding: 0 4px;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
 .main-viewport {
@@ -619,4 +645,19 @@ input[type="checkbox"] {
     font-size: 10.5px;
     color: var(--text-muted);
     padding-right: 1px;
+}
+
+@media (max-width: 1380px) {
+    .pill-meta { display: none; }
+    .nav-tab { padding: 4px 8px; }
+}
+
+@media (max-width: 1180px) {
+    .save-dot-label { display: none; }
+}
+
+@media (max-width: 1024px) {
+    .topbar { row-gap: 6px; padding: 6px 10px; }
+    .topbar-left { flex: 1 1 100%; }
+    .topbar-right { flex: 1 1 100%; justify-content: space-between; }
 }

@@ -262,6 +262,12 @@ namespace AtemProgLauncher
         private bool shownTrayBalloon = false;
         private bool pollInFlight = false;
         private bool allowVisible = true;
+        private float dpiScale = 1f;
+
+        private int S(int px)
+        {
+            return (int)Math.Round(px * dpiScale);
+        }
 
         // Tray controls
         private NotifyIcon trayIcon;
@@ -401,17 +407,21 @@ namespace AtemProgLauncher
 
         private void InitializeWindow()
         {
+            using (var g = CreateGraphics())
+            {
+                dpiScale = Math.Max(1f, g.DpiX / 96f);
+            }
             Text = "ATEM-PROG Launcher";
             Icon = appIcon;
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             MinimizeBox = true;
-            ClientSize = new Size(572, 710);
+            AutoScaleMode = AutoScaleMode.None;
+            ClientSize = new Size(S(640), S(748));
             BackColor = BgWindow;
             ForeColor = TextPrimary;
             Font = new Font("Segoe UI", 9f, FontStyle.Regular);
-            AutoScaleMode = AutoScaleMode.Dpi;
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -494,6 +504,8 @@ namespace AtemProgLauncher
             b.Location = new Point(x, y);
             b.Size = new Size(w, h);
             b.FlatStyle = FlatStyle.Flat;
+            b.Padding = new Padding(0);
+            b.UseCompatibleTextRendering = false;
             b.Cursor = Cursors.Hand;
             b.Font = new Font("Segoe UI", primary ? 9.5f : 8.75f, primary ? FontStyle.Bold : FontStyle.Regular);
 
@@ -538,23 +550,25 @@ namespace AtemProgLauncher
 
         private void BuildLayout()
         {
-            int margin = 16;
+            int margin = S(16);
+            int gap = S(12);
+            int pad = S(14);
             int cardW = ClientSize.Width - margin * 2;
-            int y = 14;
+            int y = S(14);
 
             // 1. HERO HEADER CARD
             var hero = new CardPanel
             {
                 Location = new Point(margin, y),
-                Size = new Size(cardW, 116),
+                Size = new Size(cardW, S(120)),
                 BackColor = BgHero,
                 BorderColor = Color.FromArgb(35, 86, 118)
             };
 
             var picIcon = new PictureBox
             {
-                Location = new Point(14, 17),
-                Size = new Size(44, 44),
+                Location = new Point(pad, S(17)),
+                Size = new Size(S(44), S(44)),
                 SizeMode = PictureBoxSizeMode.Zoom,
                 BackColor = Color.Transparent,
                 Image = heroLogoImage
@@ -564,19 +578,20 @@ namespace AtemProgLauncher
             var lblTitle = new Label
             {
                 Text = "ATEM-PROG",
-                Location = new Point(68, 15),
+                Location = new Point(S(68), S(15)),
                 AutoSize = true,
                 ForeColor = TextPrimary,
                 Font = new Font("Segoe UI", 13f, FontStyle.Bold)
             };
             hero.Controls.Add(lblTitle);
 
+            int badgeX = Math.Max(S(212), lblTitle.Left + lblTitle.PreferredWidth + S(10));
             lblServiceBadge = new Label
             {
                 Text = "  ● Starting...  ",
-                Location = new Point(192, 19),
+                Location = new Point(badgeX, S(19)),
                 AutoSize = true,
-                Padding = new Padding(4, 2, 4, 2),
+                Padding = new Padding(S(4), S(2), S(4), S(2)),
                 BackColor = StatusAmberBg,
                 ForeColor = StatusAmberFg,
                 Font = new Font("Segoe UI", 8f, FontStyle.Bold)
@@ -586,22 +601,23 @@ namespace AtemProgLauncher
             lblServiceMeta = new Label
             {
                 Text = string.Format("Port {0} · Initializing local service...", settings.Port),
-                Location = new Point(70, 44),
-                Size = new Size(300, 20),
+                Location = new Point(S(70), S(46)),
+                Size = new Size(cardW - S(260), S(20)),
                 ForeColor = TextMuted,
                 Font = new Font("Segoe UI", 8.5f)
             };
             hero.Controls.Add(lblServiceMeta);
 
-            btnLaunchWeb = MakeButton("Launch Web GUI  →", cardW - 166, 20, 152, 38, primary: true);
+            btnLaunchWeb = MakeButton("Launch Web GUI  →", cardW - S(182), S(20), S(168), S(38), primary: true);
             btnLaunchWeb.Click += (s, e) => OpenBrowser(GetStudioLaunchUrl());
             hero.Controls.Add(btnLaunchWeb);
 
             var lblStartup = new Label
             {
                 Text = "Startup Mode:",
-                Location = new Point(14, 81),
-                AutoSize = true,
+                Location = new Point(pad, S(83)),
+                Size = new Size(S(110), S(22)),
+                TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = TextMuted,
                 Font = new Font("Segoe UI", 8.25f, FontStyle.Bold)
             };
@@ -609,8 +625,8 @@ namespace AtemProgLauncher
 
             cmbStartupMode = new ComboBox
             {
-                Location = new Point(108, 77),
-                Size = new Size(cardW - 122, 24),
+                Location = new Point(S(128), S(79)),
+                Size = new Size(cardW - S(142), S(26)),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = BgInput,
                 ForeColor = TextPrimary,
@@ -639,35 +655,36 @@ namespace AtemProgLauncher
             hero.Controls.Add(cmbStartupMode);
 
             Controls.Add(hero);
-            y += hero.Height + 12;
+            y += hero.Height + gap;
 
             // 2. REMOTE DEVICES & NETWORK ACCESS CARD
             var netCard = new CardPanel
             {
                 Location = new Point(margin, y),
-                Size = new Size(cardW, 196)
+                Size = new Size(cardW, S(214))
             };
 
-            netCard.Controls.Add(MakeSectionTitle("Quick Launch & Remote Devices (iPad / Phone / Tally)", 14, 12));
+            netCard.Controls.Add(MakeSectionTitle("Quick Launch & Remote Devices (iPad / Phone / Tally)", pad, S(12)));
 
-            int btnW = (cardW - 28 - 16) / 3;
-            btnOpenRemote = MakeButton("Touch Remote UI", 14, 34, btnW, 30);
+            int btnW = (cardW - pad * 2 - S(16)) / 3;
+            btnOpenRemote = MakeButton("Touch Remote UI", pad, S(34), btnW, S(30));
             btnOpenRemote.Click += (s, e) => OpenBrowser(GetLocalUrl("/remote.html"));
             netCard.Controls.Add(btnOpenRemote);
 
-            btnOpenWebLauncher = MakeButton("Web Dashboard", 14 + btnW + 8, 34, btnW, 30);
+            btnOpenWebLauncher = MakeButton("Web Dashboard", pad + btnW + S(8), S(34), btnW, S(30));
             btnOpenWebLauncher.Click += (s, e) => OpenBrowser(GetLocalUrl("/launcher.html"));
             netCard.Controls.Add(btnOpenWebLauncher);
 
-            btnOpenTests = MakeButton("Engine Tests", 14 + (btnW + 8) * 2, 34, btnW, 30);
+            btnOpenTests = MakeButton("Engine Tests", pad + (btnW + S(8)) * 2, S(34), btnW, S(30));
             btnOpenTests.Click += (s, e) => OpenBrowser(GetLocalUrl("/tests.html"));
             netCard.Controls.Add(btnOpenTests);
 
             var lblIface = new Label
             {
                 Text = "Network Interface:",
-                Location = new Point(14, 76),
-                AutoSize = true,
+                Location = new Point(pad, S(78)),
+                Size = new Size(S(126), S(22)),
+                TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = TextMuted,
                 Font = new Font("Segoe UI", 8.25f)
             };
@@ -675,8 +692,8 @@ namespace AtemProgLauncher
 
             cmbInterface = new ComboBox
             {
-                Location = new Point(120, 72),
-                Size = new Size(256, 24),
+                Location = new Point(S(144), S(74)),
+                Size = new Size(cardW - S(144) - S(162), S(26)),
                 DropDownStyle = ComboBoxStyle.DropDownList,
                 BackColor = BgInput,
                 ForeColor = TextPrimary,
@@ -688,7 +705,7 @@ namespace AtemProgLauncher
             chkLanAccess = new CheckBox
             {
                 Text = "Allow LAN Devices",
-                Location = new Point(390, 74),
+                Location = new Point(cardW - S(150), S(76)),
                 AutoSize = true,
                 Checked = settings.LanEnabled,
                 ForeColor = TextPrimary,
@@ -710,8 +727,9 @@ namespace AtemProgLauncher
             var lblStudio = new Label
             {
                 Text = "Studio GUI:",
-                Location = new Point(14, 108),
-                Size = new Size(100, 22),
+                Location = new Point(pad, S(111)),
+                Size = new Size(S(124), S(26)),
+                TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = TextMuted,
                 Font = new Font("Segoe UI", 8.25f)
             };
@@ -719,8 +737,8 @@ namespace AtemProgLauncher
 
             txtStudioUrl = new TextBox
             {
-                Location = new Point(120, 104),
-                Size = new Size(cardW - 120 - 84, 23),
+                Location = new Point(S(144), S(111)),
+                Size = new Size(cardW - S(144) - S(94), S(26)),
                 ReadOnly = true,
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = BgInput,
@@ -730,7 +748,7 @@ namespace AtemProgLauncher
             };
             netCard.Controls.Add(txtStudioUrl);
 
-            btnCopyStudio = MakeButton("Copy", cardW - 76, 103, 62, 24);
+            btnCopyStudio = MakeButton("Copy", cardW - S(86), S(110), S(72), S(28));
             btnCopyStudio.Click += (s, e) => CopyWithFeedback(txtStudioUrl.Text, btnCopyStudio);
             netCard.Controls.Add(btnCopyStudio);
 
@@ -738,8 +756,9 @@ namespace AtemProgLauncher
             var lblRemote = new Label
             {
                 Text = "Touch Remote:",
-                Location = new Point(14, 139),
-                Size = new Size(100, 22),
+                Location = new Point(pad, S(146)),
+                Size = new Size(S(124), S(26)),
+                TextAlign = ContentAlignment.MiddleLeft,
                 ForeColor = AccentSky,
                 Font = new Font("Segoe UI", 8.25f, FontStyle.Bold)
             };
@@ -747,8 +766,8 @@ namespace AtemProgLauncher
 
             txtRemoteUrl = new TextBox
             {
-                Location = new Point(120, 135),
-                Size = new Size(cardW - 120 - 84, 23),
+                Location = new Point(S(144), S(146)),
+                Size = new Size(cardW - S(144) - S(94), S(26)),
                 ReadOnly = true,
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = BgInput,
@@ -758,51 +777,51 @@ namespace AtemProgLauncher
             };
             netCard.Controls.Add(txtRemoteUrl);
 
-            btnCopyRemote = MakeButton("Copy", cardW - 76, 134, 62, 24);
+            btnCopyRemote = MakeButton("Copy", cardW - S(86), S(145), S(72), S(28));
             btnCopyRemote.Click += (s, e) => CopyWithFeedback(txtRemoteUrl.Text, btnCopyRemote);
             netCard.Controls.Add(btnCopyRemote);
 
             var lblHint = new Label
             {
                 Text = "Open the Touch Remote URL on any iPad or phone on the same Wi-Fi/LAN for switching or Camera Tally.",
-                Location = new Point(14, 168),
-                Size = new Size(cardW - 28, 20),
+                Location = new Point(pad, S(178)),
+                Size = new Size(cardW - pad * 2, S(30)),
                 ForeColor = TextMuted,
                 Font = new Font("Segoe UI", 7.75f)
             };
             netCard.Controls.Add(lblHint);
 
             Controls.Add(netCard);
-            y += netCard.Height + 12;
+            y += netCard.Height + gap;
 
             // 3. ATEM HARDWARE BRIDGE CARD
             var atemCard = new CardPanel
             {
                 Location = new Point(margin, y),
-                Size = new Size(cardW, 138)
+                Size = new Size(cardW, S(148))
             };
 
-            atemCard.Controls.Add(MakeSectionTitle("ATEM Hardware Bridge (Ethernet UDP 9910)", 14, 12));
+            atemCard.Controls.Add(MakeSectionTitle("ATEM Hardware Bridge (Ethernet UDP 9910)", pad, S(12)));
 
             lblAtemBadge = new Label
             {
                 Text = "  No Hardware Connected  ",
-                Location = new Point(cardW - 196, 9),
-                Size = new Size(182, 20),
+                Location = new Point(cardW - S(210), S(9)),
+                Size = new Size(S(196), S(22)),
                 TextAlign = ContentAlignment.MiddleRight,
                 ForeColor = TextMuted,
                 Font = new Font("Segoe UI", 8f, FontStyle.Bold)
             };
             atemCard.Controls.Add(lblAtemBadge);
 
-            btnScanLan = MakeButton("Scan LAN (mDNS)", 14, 36, 128, 28);
+            btnScanLan = MakeButton("Scan LAN (mDNS)", pad, S(36), S(146), S(30));
             btnScanLan.Click += (s, e) => DiscoverAtemAsync();
             atemCard.Controls.Add(btnScanLan);
 
             txtAtemIp = new TextBox
             {
-                Location = new Point(150, 38),
-                Size = new Size(cardW - 150 - 118, 24),
+                Location = new Point(S(168), S(38)),
+                Size = new Size(cardW - S(168) - S(124), S(26)),
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = BgInput,
                 ForeColor = TextPrimary,
@@ -811,21 +830,22 @@ namespace AtemProgLauncher
             };
             atemCard.Controls.Add(txtAtemIp);
 
-            btnConnectAtem = MakeButton("Connect", cardW - 110, 36, 96, 28, primary: true);
+            btnConnectAtem = MakeButton("Connect", cardW - S(116), S(36), S(102), S(30), primary: true);
             btnConnectAtem.Click += (s, e) => ToggleAtemConnectionAsync();
             atemCard.Controls.Add(btnConnectAtem);
 
             lstDiscovered = new ListBox
             {
-                Location = new Point(14, 72),
-                Size = new Size(cardW - 28, 54),
+                Location = new Point(pad, S(74)),
+                Size = new Size(cardW - pad * 2, S(60)),
                 BorderStyle = BorderStyle.FixedSingle,
                 BackColor = BgInput,
                 ForeColor = TextMuted,
                 Font = new Font("Consolas", 8.25f),
+                HorizontalScrollbar = true,
                 IntegralHeight = false
             };
-            lstDiscovered.Items.Add("Click 'Scan LAN (mDNS)' to discover Blackmagic ATEM switchers, or enter IP above.");
+            lstDiscovered.Items.Add("Click 'Scan LAN (mDNS)' to discover ATEM switchers, or enter an IP above.");
             lstDiscovered.DoubleClick += (s, e) =>
             {
                 var dev = lstDiscovered.SelectedItem as DiscoveredAtem;
@@ -844,21 +864,21 @@ namespace AtemProgLauncher
             atemCard.Controls.Add(lstDiscovered);
 
             Controls.Add(atemCard);
-            y += atemCard.Height + 12;
+            y += atemCard.Height + gap;
 
             // 4. SERVICE LOG CARD
             var logCard = new CardPanel
             {
                 Location = new Point(margin, y),
-                Size = new Size(cardW, 152)
+                Size = new Size(cardW, S(156))
             };
 
-            logCard.Controls.Add(MakeSectionTitle("Service Activity Log", 14, 10));
+            logCard.Controls.Add(MakeSectionTitle("Service Activity Log", pad, S(10)));
 
             txtLog = new TextBox
             {
-                Location = new Point(14, 30),
-                Size = new Size(cardW - 28, 110),
+                Location = new Point(pad, S(32)),
+                Size = new Size(cardW - pad * 2, S(112)),
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
@@ -871,13 +891,13 @@ namespace AtemProgLauncher
             logCard.Controls.Add(txtLog);
 
             Controls.Add(logCard);
-            y += logCard.Height + 12;
+            y += logCard.Height + gap;
 
             // 5. FOOTER CONTROLS & OPTIONS
             chkStartMinimized = new CheckBox
             {
                 Text = "Start in tray",
-                Location = new Point(margin, y + 6),
+                Location = new Point(margin, y + S(7)),
                 AutoSize = true,
                 Checked = settings.StartMinimized,
                 ForeColor = TextMuted,
@@ -893,7 +913,7 @@ namespace AtemProgLauncher
             chkStartup = new CheckBox
             {
                 Text = "Run at Windows login",
-                Location = new Point(margin + 104, y + 6),
+                Location = new Point(margin + S(116), y + S(7)),
                 AutoSize = true,
                 Checked = IsStartupEnabled(),
                 ForeColor = TextMuted,
@@ -902,15 +922,23 @@ namespace AtemProgLauncher
             chkStartup.CheckedChanged += (s, e) => SetStartupEnabled(chkStartup.Checked);
             Controls.Add(chkStartup);
 
-            btnRestartService = MakeButton("Restart", ClientSize.Width - margin - 278, y, 74, 30);
+            int quitW = S(104);
+            int hideW = S(106);
+            int restartW = S(84);
+            int btnGap = S(8);
+            int quitX = ClientSize.Width - margin - quitW;
+            int hideX = quitX - btnGap - hideW;
+            int restartX = hideX - btnGap - restartW;
+
+            btnRestartService = MakeButton("Restart", restartX, y, restartW, S(32));
             btnRestartService.Click += (s, e) => RestartServiceAsync();
             Controls.Add(btnRestartService);
 
-            btnHideTray = MakeButton("Hide to Tray", ClientSize.Width - margin - 196, y, 92, 30);
+            btnHideTray = MakeButton("Hide to Tray", hideX, y, hideW, S(32));
             btnHideTray.Click += (s, e) => HideToTray(true);
             Controls.Add(btnHideTray);
 
-            btnQuit = MakeButton("Quit Service", ClientSize.Width - margin - 96, y, 96, 30, danger: true);
+            btnQuit = MakeButton("Quit Service", quitX, y, quitW, S(32), danger: true);
             btnQuit.Click += (s, e) => QuitApplication();
             Controls.Add(btnQuit);
 

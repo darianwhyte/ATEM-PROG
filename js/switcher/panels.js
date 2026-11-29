@@ -557,7 +557,7 @@ export function renderBlockHtml(blockKey, fallbackMeWs, ctx) {
         const body = `
             ${filterBarHtml}
             ${groups.length
-                ? `<div class="trans-groups-grid ${isHorizontal ? "is-horizontal" : "is-vertical"}" style="${isHorizontal ? `grid-template-columns:repeat(${groups.length}, minmax(0, auto));` : ""}">${groups.join("")}</div>`
+                ? `<div class="trans-groups-grid ${isHorizontal ? "is-horizontal" : "is-vertical"}" style="${isHorizontal ? `--trans-cols:${groups.length};` : ""}">${groups.join("")}</div>`
                 : `<div class="muted" style="font-size:11px;">All sections hidden — unlock layout to toggle Style, Next, or Take.</div>`}
         `;
 
@@ -676,7 +676,7 @@ export function renderBlockHtml(blockKey, fallbackMeWs, ctx) {
             ${filterBarHtml}
             ${pickerHtml}
             ${groups.length
-                ? `<div class="trans-groups-grid ${isHorizontal ? "is-horizontal" : "is-vertical"}" style="${isHorizontal ? `grid-template-columns:repeat(${groups.length}, minmax(0, auto));` : ""}">${groups.join("")}</div>`
+                ? `<div class="trans-groups-grid ${isHorizontal ? "is-horizontal" : "is-vertical"}" style="${isHorizontal ? `--trans-cols:${groups.length};` : ""}">${groups.join("")}</div>`
                 : `<div class="muted" style="font-size:11px;">All sections hidden — unlock layout to show sections.</div>`}
         `;
         return shell("Multi-Target Transition", rightHtml, body);
@@ -854,7 +854,7 @@ export function renderBlockHtml(blockKey, fallbackMeWs, ctx) {
         const visibleAux = Array.from({ length: auxCount }, (_, i) => i + 1).filter(ch => isItemVisible(activeLayout, blockKey, `aux_${ch}`));
         const body = auxCount === 0
             ? `<div class="muted" style="font-size:12px;">No Aux outputs on this ATEM model.</div>`
-            : `${filterBarHtml}${visibleAux.length ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:8px;">
+            : `${filterBarHtml}${visibleAux.length ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(min(180px, 100%), 1fr)); gap:8px;">
                 ${visibleAux.map(ch => {
                     const out = getOutputData(ch);
                     const rule = hasBusMap ? SwitcherEngine.getBusFollowerForTarget("aux", ch) : null;
@@ -1068,7 +1068,7 @@ export function renderBlockHtml(blockKey, fallbackMeWs, ctx) {
         const body = `
             ${filterBarHtml}
             ${(visUsks.length || visBoxes.length || visMps.length) ? `
-                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(175px, 1fr)); gap:8px;">
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(min(175px, 100%), 1fr)); gap:8px;">
                     ${visUsks.map(({ u, idx }) => `
                         <div class="field" style="padding:7px 9px; border-radius:6px; background:var(--bg-elevated); border:1px solid var(--border);">
                             <label><span>${esc(meWs.name)} USK ${idx + 1}</span><button class="btn btn-xs ${u.enabled ? "btn-pgm solid" : ""}" data-q-usk-air="${idx}" ${meAttr} title="Toggle USK ${idx + 1} On Air">${u.enabled ? (isSm ? "AIR" : "ON AIR") : (isSm ? "OFF" : "Off")}</button></label>
@@ -1130,7 +1130,7 @@ export function renderBlockHtml(blockKey, fallbackMeWs, ctx) {
         `;
 
         const body = visibleCues.length ? `
-            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(${isSm ? "165px" : "205px"}, 1fr)); gap:7px;">
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(min(${isSm ? "165px" : "205px"}, 100%), 1fr)); gap:7px;">
                 ${visibleCues.map(cue => {
                     const outId = cue.outputId || "program";
                     const chId = cue.channelId || "main";
