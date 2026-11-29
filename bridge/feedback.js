@@ -9,6 +9,7 @@ function safeKey(raw) {
     return String(raw || "").replace(/[^a-zA-Z0-9_]/g, "_");
 }
 
+// Encode string with OSC 1.0 mandatory NUL terminator padded to a 4-byte boundary.
 function encodeOscString(str) {
     const s = String(str ?? "");
     const rawLen = Buffer.byteLength(s, "utf8");
@@ -102,6 +103,8 @@ function collectTallyStates(studio) {
 /**
  * Flatten current Studio summary + hardware ATEM status into a Companion-ready
  * flat key/value dictionary (`GET /api/variables` & SSE `diff`).
+ * Index convention: M/Es, USKs, DSKs & SS boxes are converted 0-based -> 1-based,
+ * whereas `studio.auxOutputs[i].id` is already 1-based from remote-summary.js.
  */
 function buildFeedbackVariables(studio, atem) {
     const vars = {
@@ -329,6 +332,8 @@ function valuesEqual(a, b) {
 
 /**
  * Compute shallow delta between two flat feedback maps (or OSC arg maps).
+ * Companion with `diffMaps`: call `findRemovedKeys(prevMap, nextMap)` to emit SSE tombstones
+ * when cues disappear or a smaller ATEM profile hides higher M/Es.
  */
 function diffMaps(prevMap = {}, nextMap = {}) {
     const prev = prevMap && typeof prevMap === "object" ? prevMap : {};

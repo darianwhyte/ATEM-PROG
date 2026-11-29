@@ -104,6 +104,8 @@ function buildDefaultChannelsForProfile() {
     return channels;
 }
 
+// Populate offline mixer strips matched to the active ATEM hardware profile until real
+// hardware Fairlight/Classic channels sync via applyHardwareAudioSnapshot().
 function ensureState() {
     if (!state.audio || typeof state.audio !== "object") {
         state.audio = typeof createDefaultAudioState === "function"
@@ -134,6 +136,8 @@ function getSortedChannels() {
         .sort((x, y) => (Number(x.id) - Number(y.id)) || String(x.key).localeCompare(String(y.key)));
 }
 
+// Audio parameter edits record Undo & publish studioState; drag/gain changes debounce cleanly
+// via scheduleCommit, while high-frequency meter updates skip Undo and state serialization.
 function notify(reason = "audio") {
     const a = ensureState();
     _listeners.forEach(fn => {
@@ -332,6 +336,8 @@ function applyHardwareAudioSnapshot(audioSnap, { isOutboundGuarded } = {}) {
     return true;
 }
 
+// Fast-path handler for ~15Hz bridge audioLevels frames: updates level/peak hold state and
+// mutates VU bar CSS directly via ViewAudio.renderLiveMeters() with zero DOM rebuild.
 function applyLiveLevels(msg) {
     if (!msg || typeof msg !== "object") return;
     const a = ensureState();

@@ -1,12 +1,16 @@
 // =========================================================================
 // UNIFIED ACTION DISPATCHER & OSC/COMPANION ADAPTER (js/core/actions.js)
-// Single validated control surface for:
-// - Switcher Console UI, Touch Remote (remote.html), Bitfocus Companion & OSC
-// - Prevents external or UI callers from mutating engine/hardware state directly
+// Single validated control surface for Switcher Console, Touch Remote,
+// Cue Stack, Companion HTTP (/api/action), and UDP OSC (/atem/*).
+// Calling flow:
+//   Caller -> AtemActions.dispatch(action) | dispatchOsc(address, args)
+//          -> HANDLERS[canonicalType]() -> SwitcherEngine / Gfx / CueStack / Audio
+// Returns { ok, action, error } so bridge/server.js can return HTTP 200/400.
 // =========================================================================
 
 const TRANSITION_STYLES = new Set(["Mix", "Dip", "Wipe", "DVE"]);
 
+// Legacy Touch Remote action names normalized to canonical "<domain>.<verb>" handlers
 const ACTION_ALIASES = {
     setProgram: "me.setProgram",
     setPreview: "me.setPreview",
@@ -555,6 +559,8 @@ function normalizeOscSource(raw) {
     return str;
 }
 
+// Translate human 1-based OSC addresses (/atem/me/1/..., /atem/dsk/1/..., /atem/cuestack/fire 1)
+// into 0-based internal indices used by SwitcherEngine & CueStackEngine (Aux remains 1-based).
 function parseOscPath(address, args = []) {
     const clean = String(address || "").trim().replace(/\/+$/, "");
     if (!clean.startsWith("/")) return null;

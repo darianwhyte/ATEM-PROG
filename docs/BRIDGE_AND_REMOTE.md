@@ -1,95 +1,80 @@
-# 4. Hardware ATEM Bridge, Touch Remote & Testing
+# 4. Hardware ATEM Bridge, Touch Remote & Two-Way API
 
-This guide explains how ATEM-PROG communicates with physical Blackmagic Design ATEM switchers over Ethernet, how tablets and phones connect via the LAN Touch Remote, and how to run the automated test suites.
-
----
-
-## Local Bridge Server (`bridge/server.js`)
-
-Browsers cannot speak Blackmagic's proprietary **UDP port 9910** ATEM protocol directly. `bridge/server.js` is a lightweight Node.js service (dependencies: `ws` and `atem-connection`) that runs on your host computer (default `http://0.0.0.0:8993`) and performs three jobs:
-
-1. **Path-Sandboxed Static HTTP Server:** Serves `ATEM-PROG.html`, `remote.html`, `launcher.html`, and `tests.html` with `Cache-Control: no-store` so LAN devices always load fresh assets.
-2. **Launcher Status API (`/api/status`):** Reports active LAN IPv4 addresses, connected WebSocket client count, ATEM connection status, and rolling service logs.
-3. **WebSocket Hub (`ws://<host>:8993`):**
-   - Relays hardware commands (`connect`, `disconnect`, `discover`, `setProgram`, `setPreview`, `cut`, `auto`, `ftb`, `setAux`, `setDSKOnAir`, `setDSKTie`, `autoDSK`, `setUSKOnAir`, `setUSKFill`, `setSSBox`, `runMacro`, `pullConfig`, `pushConfig`, `captureStill`, `downloadStill`) to the physical ATEM via `atem-connection`.
-   - Performs raw **mDNS (`_blackmagic._tcp.local`)** LAN discovery over UDP multicast `224.0.0.251:5353` so switchers appear automatically without typing IP addresses.
-   - Relays `publishStudioState` and `remoteAction` messages transparently between the main Studio Web UI and all connected `remote.html` touch clients.
+This guide covers how ATEM-PROG talks to physical ATEM switchers over Ethernet (`UDP 9910`), how external controllers (Bitfocus Companion, TouchOSC, custom scripts) send actions and receive real-time feedback, how `remote.html` connects over LAN, and how automated tests & soak harnesses run.
 
 ---
 
-## Browser Bridge Client & Live Sync (`js/atem-bridge.js`)
+## Local Bridge Server (`bridge/`)
+
+Because browsers cannot send raw **UDP 9910** packets or multicast mDNS probes, the zero-config Node.js bridge (`bridge/server.js`, using only `ws` and `atem-connection`) runs on the host machine (default `http://0.0.0.0:8993`) across modular files:
+
+| Module | Responsibility |
+|---|---|
+| `bridge/server.js` | HTTP server (static assets + `/api/status`, `/api/health`, `/api/discover`, `/api/connect`, `/api/disconnect`, `/api/shutdown`), WebSocket hub, `_isStudioClient` routing, 15Hz `audioLevels` coalescer, raw `meSE`/`meSS`/`auSE`/`auSS` packet interceptor, and soak metrics. |
+| `bridge/atem-commands.js` | Translates Studio WS commands into `atem-connection` SDK calls (`setProgram`, `setSSBoxesBatch` coalescing, `setAudioChannel`/`setAudioMaster`, `pushConfig`, `pullConfig`, `captureStill`, Still/Clip uploads). |
+| `bridge/snapshot.js` | Builds compact hardware snapshots (`mixEffects`, `superSources`, `busFollowRules`, `streaming`, `recording`, Fairlight/Classic `audio`, macros, stills/clips) plus BMP & binary macro parsers. |
+| `bridge/osc-api.js` | Implements `/api/state`, `/api/variables`, `/api/events` (SSE), `/api/osc`, `/api/osc/targets`, `/api/gfx/data`, correlated `/api/action`, inbound UDP OSC listener (`ATEM_OSC_PORT`), and `createOscFeedbackSender()`. |
+| `bridge/feedback.js` | Zero-dependency OSC 1.0 binary packet encoder (`encodeOscPacket`), Companion flat variable mapper (`buildFeedbackVariables`), canonical OSC address map (`buildOscFeedbackMap`), `diffMaps`, and `findRemovedKeys`. |
+| `bridge/discovery.js` | Raw UDP `224.0.0.251:5353` mDNS scanner for `_blackmagic._tcp.local` ATEM switchers. |
+| `bridge/bus-mapping.js` | Parses ATEM 10.2 Bus Follow and substitution packets. |
+
+---
+
+## Two-Way Companion, SSE & OSC API
+
+All write, subscription, and health endpoints enforce private/LAN IP callers (`isLocalOrLanRequest`):
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/state` | Full nested Studio summary (`studio`) + physical ATEM connection status (`atem`). |
+| `GET /api/variables` | Flat Companion-ready dictionary (`atem_connected`, `me1_pgm`, `tally_input1`, `dsk1_onair`, `gfx_*`, `cuestack_*`, `audio_*`). |
+| `GET /api/events` | Server-Sent Events (`text/event-stream`): emits initial `event: snapshot`, incremental `event: diff` (changed keys + `removed` deleted keys), `event: status`, and 20s `: keepalive` heartbeats. |
+| `GET /api/osc` | Machine-readable list of HTTP/SSE endpoints, active `oscTargets`, and all supported `/atem/*` OSC paths. |
+| `GET/POST/DELETE /api/osc/targets` | Register, inspect, or remove outbound UDP OSC feedback targets (`{ host, port, includeTimers }`). Also configurable via `ATEM_OSC_FEEDBACK=host:port` (and inbound listener via `ATEM_OSC_PORT=8994`). |
+| `POST /api/action` | Accepts canonical `{ type, ... }` actions or `{ osc: "/atem/...", args: [...] }`. Correlates via `reqId` with `_isStudioClient` Studio tabs (`200` on validated success, `400` with reason on rejection, or `{ ok: true, pending: true, forwardedClients: 0 }` when no Studio tab is connected). |
+| `GET/POST /api/gfx/data` | External live JSON data feed pushed straight into GFX templates (`type: "gfxDataPush"`). |
+| `GET /api/health` | Returns bridge version, uptime, active WS/Studio/SSE/OSC client counts, `soakMetrics`, and `rssMb`/`heapUsedMb`. |
+
+---
+
+## Live Sync, Echo Guard & 15Hz Hardware Audio Meters
 
 ```mermaid
 sequenceDiagram
-    participant Remote as remote.html (Tablet)
-    participant Server as bridge/server.js (Node)
-    participant Studio as ATEM-PROG Studio (atem-bridge.js)
+    participant Remote as remote.html / Companion
+    participant Bridge as bridge/server.js
+    participant Studio as Studio Tab (atem-bridge.js)
     participant ATEM as Physical ATEM (UDP 9910)
 
-    Studio->>Server: publishStudioState (buildStudioSummary)
-    Server->>Remote: studioState (M/Es, Dest, SS, DSK, Macros, Clips)
-
-    Remote->>Server: remoteAction { type: "gangAction", targets: ["me:0","aux:1"] }
-    Server->>Studio: remoteAction
-    Studio->>Studio: handleIncomingRemoteAction -> SwitcherEngine
-    Studio->>Server: cut(me:0) + setAux(aux:0) [if Live Sync ON]
-    Server->>ATEM: UDP 9910 Cut + Aux Switch
-    Studio->>Server: publishStudioState (updated tally & state)
-    Server->>Remote: studioState (live tally feedback)
+    Remote->>Bridge: POST /api/action or remoteAction
+    Bridge->>Studio: Targeted dispatch (reqId) to _isStudioClient
+    Studio->>Studio: AtemActions.dispatch() -> Switcher / GFX / Cue / Audio
+    Studio-->>Bridge: actionResult (ok / error)
+    Studio->>Bridge: publishStudioState + hardware commands (Live Sync ON)
+    Bridge->>ATEM: UDP 9910 Command
+    ATEM-->>Bridge: levelChanged (BigInt-safe -> 66ms flush) + stateChanged
+    Bridge-->>Studio: audioLevels (15Hz) + compact state snapshot
+    Bridge-->>Remote: SSE diff + UDP OSC delta packets
 ```
 
-### Live Sync & Echo Suppression
-- When **Live Sync** is toggled on in the Live I/O modal (`js/ui/overlays.js`), `AtemBridge` subscribes to `SwitcherEngine` events and forwards each mutation to the connected ATEM.
-- Inbound `state` snapshots from the physical ATEM set an internal `_applyingHardwareEcho = true` flag while updating local `state`, preventing infinite Studio ↔ ATEM command feedback loops.
-- **Pull / Push Config:**
-  - **Pull from ATEM (`pullFullConfig`):** Downloads live input names, M/E Program/Preview, Aux routes, SuperSource boxes, and MultiViewer window assignments into ATEM-PROG.
-  - **Push to ATEM (`pushConfig`):** Pushes your pre-programmed input labels, Aux routes, M/E states, SuperSource box layouts, and MultiViewer layouts to the physical switcher.
-- **Still Capture & Media Pool Download:** `captureStillToInput()` grabs a live Program frame from the ATEM and assigns it as an input thumbnail; `pullStillToMediaPool()` downloads an ATEM Media Pool still (RGBA → BMP data URL) directly into ATEM-PROG's Media Pool.
+- `_applyingHardwareEcho` + 300ms `_recentOutbound` key guards (`js/atem-bridge.js`) prevent hardware echoes from fighting active slider/fader drags.
+- Fairlight VU meter events (`hardwareAtem.on("levelChanged")`) normalize `BigInt` source IDs to strings and flush at 66ms (~15Hz) directly to `AudioMixerEngine.applyLiveLevels()` → `ViewAudio.renderLiveMeters()`, avoiding DOM teardown.
 
 ---
 
 ## LAN Touch Remote (`remote.html`)
 
-`remote.html` is a standalone, zero-dependency tablet/phone web app served directly from the bridge (`http://<host-lan-ip>:8993/remote.html`). Because all remote actions flow through `AtemBridge.handleIncomingRemoteAction()` → `SwitcherEngine`, **anything you tap on the tablet updates the main Studio UI AND switches connected physical ATEM hardware automatically**.
-
-### Studio ↔ Remote Protocol
-- **Studio → Remote (`studioState`):** Built by `AtemBridge.buildStudioSummary()` (throttled every 80ms on state changes). Includes:
-  - `mixEffects`: `program`, `preview`, `ftb`, `transitionStyle`, `transitionRate`, `previewTransition`, `nextTransition`, `usks`, valid `sources` & `uskSources`.
-  - `auxOutputs` & `outputSources`, `dsks` & `dskSources`.
-  - `superSources` (boxes, art, valid sources) & `ssPresets` (compact geometric box definitions — `remote.html` generates its own numeric SVG wireframes locally with zero raw HTML injection).
-  - `macros`: All populated slots (`0..99`) with `LIVE` / `PVW` / `EMPTY` impact metadata.
-  - `activeClips`: Currently loaded Media Player video clips (`mpNum`, `mediaId`, `playing`, `isLive`).
-  - `customBusPages`: Universal custom bus filter pages from the main Studio.
-- **Remote → Studio (`remoteAction`):** Supports `setProgram`, `setPreview`, `cut`, `auto`, `ftb`, `setTransitionStyle`, `setTransitionRate`, `togglePrevTrans`, `toggleNextTrans`, `toggleUSK`, `setUSKSource`, `setAux`, `toggleDSK`, `autoDSK`, `toggleDSKTie`, `setDSKSource`, `setSSBoxEnabled`, `setSSBoxSource`, `setSSArtSource`, `applySSPreset`, `gangAction`, `controlMediaClip`, and `runMacro`.
-
-### Remote Tabs & Touch Ergonomics
-- **`Switch`:** Single-M/E desk with per-M/E independent Bus Filter Pages, `PGM`/`PVW` row toggles, side-by-side **`PVW | PGM`** tablet layout, toggleable Transition sections (`Style`, `Next`, `Take`), `Mix/Dip/Wipe/DVE` + frame rate stepper + `PREV`, Next Trans (`BKGD`, `K1..K4`), and direct `K1..K4` On-Air pills.
-- **`★ Custom`:** **Multi-Target Gang Transition** panel (assign any mix of M/Es & Auxes, including 0 armed; `CUT ALL` / `AUTO ALL` / `FTB ALL`) + responsive **Multi-M/E desk cards** with per-card bus pages and PGM/PVW toggles.
-- **`Dest / Aux`:** Tactile **Destination Source Bus** (Auxes, USK Fills, DSK Fills, SuperSource Boxes & Art) with universal custom pages, defaulting to **PGM-only** with optional **Virtual `PVW` staging + flip-flop `CUT`**, plus an **All Auxes** quick list.
-- **`SuperSource`:** Auto-shown on models with SuperSource — `SS 1 / SS 2` selector, 1-click SVG wireframe **Layout Presets**, Box 1–4 On-Air & source selectors, and Art Fill picker.
-- **`DSK` / `Macros` / `Tally`:** DSK `ON AIR / AUTO / TIE` + fill picker; Macro Bank `1–10` / `All` filter with **`● LIVE`** / **`◐ PVW`** badges; multi-M/E full-screen **Tally** lamp.
-- **Global Controls:** Inline **Media Clip Pause/Stop** bar when clips are loaded, **`S / M / L`** button scaling, theme cycling, scroll preservation across live broadcasts, and `localStorage` persistence (`atemProg_remotePrefs_v2`).
+Served from `http://<host-lan-ip>:8993/remote.html`, supporting:
+- **`Switch`**, **`★ Custom` (Multi-M/E Gang)**, **`Dest / Aux` (Virtual PVW + Cut)**, **`SuperSource`**, **`DSK`**, **`GFX`** (separable outputs, data stepping, timer transport, focus-safe speaker message push), **`Cues`** (Run-of-Show `GO / Prev / Next / Reset` + cue cards), **`Macros`**, and **`Tally`**.
 
 ---
 
-## Automated Testing (`tests/`)
+## Automated Tests & Hardware Soak (`tests/`)
 
-ATEM-PROG has two complementary automated regression suites covering both pure headless engine logic and live browser DOM/Canvas rendering:
+| Suite | Command | What It Verifies |
+|---|---|---|
+| **Node CLI Engine + Bridge Suite** | `node tests/run-tests.js` | 32 headless engine/XML/macro/storage assertions (1 browser-only `DOMParser` skip), ATEM 10.2 binary parser, and `tests/bridge.test.js` (HTTP/OSC/SSE/UDP/Feedback/Audio/Health). |
+| **Headless Browser E2E Suite** | `node tests/run-browser-tests.js` | Edge/Chrome CDP against `tests.html`: 67 tests covering Engine + native `DOMParser` XML round-trip, Switcher Grid, Compose, GFX Stage 1–3, Cue Stack, Audio Mixer, `AtemActions`/`AtemBridge`, and `remote.html` iframes. |
+| **Automated Bridge Soak Harness** | `node tests/soak.js --duration=60` | Spawns an isolated `bridge/server.js`, runs continuous Studio WS state cycles, SSE diffs, UDP OSC packets, correlated `200`/`400` acks, Remote isolation, and checks RSS/heap growth. |
 
-### 1. Node.js CLI Engine Suite (`tests/run-tests.js`)
-Runs all 32 headless tests in `tests/engine.test.js` (profiles, cascade rules, transitions, T-Bar, PREV TRANS, FTB, USK keyframes, ATEM 10.2 Bus Follow, XML codec, Macros, Undo/Redo, Storage, Templates, Granular Snapshots, and `.atemprog.json` round-trips) with zero browser overhead:
-```powershell
-& 'C:\Program Files\nodejs\node.exe' tests/run-tests.js
-```
-*(31 passed, 1 skipped — the native `DOMParser` XML round-trip test runs in the browser suite.)*
-
-### 2. Full Headless Browser Engine + UI E2E Suite (`tests/run-browser-tests.js` & `tests.html`)
-Launches an isolated headless Edge/Chrome instance via Chrome DevTools Protocol against `tests.html`, runs **all 42 tests** (32 Engine + native `DOMParser` XML round-trip + 10 live DOM/Canvas UI & `remote.html` E2E tests), checks for zero uncaught runtime exceptions, and preserves your real `localStorage` data automatically:
-```powershell
-& 'C:\Program Files\nodejs\node.exe' tests/run-browser-tests.js
-```
-You can also open `http://127.0.0.1:8993/tests.html` directly in your browser at any time to run and inspect results visually.
-
-### Adding New Tests
-- **Pure logic / engine / codec / macro tests:** Add to `suites` in `tests/engine.test.js` (automatically picked up by both CLI and browser runners).
-- **Live DOM, layout geometry, canvas, or `remote.html` tests:** Add to `suites` in `tests/ui.test.js`. Use `resetFreshProfile(modelName)` at the start of each test so tests remain deterministic and re-runnable.
+See [Hardware Soak & Release Checklist](HARDWARE_SOAK_CHECKLIST.md) for pre-flight and live hardware verification steps.

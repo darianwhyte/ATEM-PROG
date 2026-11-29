@@ -113,6 +113,8 @@ function getSlotKey(outputId, channelId) {
     return `${outputId || "program"}:${channelId || "main"}`;
 }
 
+// Resolve or lazily allocate a separable output layer slot keyed by "<outputId>:<channelId>".
+// Keeps e.g. ?out=foldback speaker timers independent from ?out=program lower thirds.
 function getSlot(outputId, channelId) {
     const g = ensureGfxState();
     const outId = getOutput(outputId)?.id || "program";
@@ -207,6 +209,8 @@ function notify({ reason = "gfx", persist = true, broadcast = true, updateHint =
             StateStorage.scheduleSave();
         }
     }
+    // Skip Undo/Autosave on 1Hz timer ticks & draft typing, but still publish 1Hz timer
+    // state so /api/variables, SSE diffs, UDP OSC timers, and remote.html stay live.
     if (reason !== "gfxTimerDraft" && typeof AtemBridge !== "undefined") {
         AtemBridge.publishStudioStateNow?.();
     }
@@ -1219,6 +1223,8 @@ function _hasActiveTickWork() {
     return anyTimer || anyCycle;
 }
 
+// Start a single shared 1Hz timer/playlist cycle loop when needed; automatically clears itself
+// when no running timers, wall clocks, or cycling Data Lists remain active.
 function _ensureTickLoop() {
     if (_tickInterval || typeof setInterval === "undefined") return;
     _tickInterval = setInterval(() => {

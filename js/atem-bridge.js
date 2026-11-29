@@ -1,8 +1,10 @@
 // =========================================================================
 // ATEM ETHERNET BRIDGE CLIENT (js/atem-bridge.js)
-// Optional local WebSocket client talking to bridge/server.js (localhost:8993).
-// - Thin ES Module coordinator delegating inbound sync, outbound sync, and
-//   remote/OSC summary & dispatch to js/bridge/*.js
+// WebSocket coordinator talking to bridge/server.js (default ws://127.0.0.1:8993).
+// - Outbound sync (js/bridge/sync-out.js) with leading+trailing throttle pacer
+// - Inbound hardware state & macro pull (js/bridge/sync-in.js) with 300ms echo guard
+// - Companion / OSC / Remote command dispatch via AtemActions + reqId ack reply
+// - Outbound OSC feedback target management & 15Hz hardware audio meter routing
 // =========================================================================
 
 import {
@@ -48,6 +50,8 @@ const AtemBridge = (() => {
     const _lastSentSSBoxes = new Map();
     const _listeners = new Set();
 
+    // Two-layer echo guard: mark outbound resource keys for 300ms so delayed UDP
+    // hardware state echoes do not snap active faders, T-bars, or SS boxes backwards.
     function markOutboundGuard(key) {
         _recentOutbound.set(key, Date.now());
     }
@@ -255,6 +259,8 @@ const AtemBridge = (() => {
             emit({ notice: `Pushed ${msg.count || 0} settings to ATEM switcher.` });
         } else if (msg.type === "state" && liveSyncEnabled) {
             applyHardwareSnapshot(msg.snapshot, { fullPull: false });
+            // When dispatched via POST /api/action, bridge attaches reqId so we reply with
+            // validated AtemActions success/failure (eliminating blind 400ms HTTP waiting).
         } else if (msg.type === "remoteAction" && msg.action) {
             const res = handleIncomingRemoteAction(msg.action);
             if (msg.reqId) {
@@ -624,6 +630,8 @@ const AtemBridge = (() => {
         return send({ cmd: "syncOscFeedbackNow", targetId: targetId || null });
     }
 
+    // Route Fairlight/Classic audio commands through the same echo-guard & 50ms throttle
+    // pacer used by video transitions. Peaks & meter toggles work even if liveSync is off.
     function sendAudioCommand(payload, { throttleKey = null, guardKey = null, alwaysIfConnected = false } = {}) {
         if (!payload || !atemConnected) return false;
         if (!alwaysIfConnected && (!liveSyncEnabled || _applyingHardwareEcho)) return false;

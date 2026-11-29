@@ -1,7 +1,13 @@
 // =========================================================================
 // ATEM-PROG LOCAL HTTP + WEBSOCKET <-> ATEM ETHERNET BRIDGE (bridge/server.js)
-// - Thin coordinator wiring static server, WebSocket bridge, mDNS discovery,
-//   ATEM hardware connection/commands, and Companion/OSC endpoints.
+// - Thin coordinator wiring:
+//   1) Static asset server (ATEM-PROG.html, remote.html, gfx-output.html, launcher.html)
+//   2) Companion HTTP / SSE / OSC REST API (delegated to bridge/osc-api.js)
+//   3) Launcher Health & Hardware Lifecycle API (/api/health, /api/status, /api/connect)
+//   4) WebSocket hub routing:
+//      - Tagged Studio tabs (_isStudioClient) <-> Switcher / GFX / Cue / Audio actions
+//      - Passive LAN tablets (remote.html) & Browser Sources (gfx-output.html)
+//   5) atem-connection UDP 9910 bridge, mDNS discovery & 15Hz Fairlight meter coalescer
 // =========================================================================
 
 const http = require("http");
@@ -166,6 +172,8 @@ function broadcast(payload) {
     return count;
 }
 
+// Broadcast only to Studio tabs (ignores passive remote.html / gfx-output.html
+// sockets so POST /api/action never waits 400ms for a tab that cannot run AtemActions).
 function broadcastToStudioClients(payload) {
     if (!wss) return 0;
     const raw = JSON.stringify(payload);
@@ -203,6 +211,8 @@ function broadcastSse(eventName, payload) {
     });
 }
 
+// Recompute flat Companion variables + canonical OSC map from latest Studio & ATEM
+// states, then push incremental diffs (and removed-key lists) over SSE + UDP OSC.
 function emitFeedbackUpdate({ statusChanged = false } = {}) {
     const atem = getAtemStatusSummary();
     const nextVars = buildFeedbackVariables(latestStudioState, atem);
@@ -228,6 +238,7 @@ function emitFeedbackUpdate({ statusChanged = false } = {}) {
     }
 }
 
+// Snapshot bridge health, client counts & soak counters for GET /api/health and Launcher UI.
 function buildHealthPayload() {
     const mem = process.memoryUsage();
     let studioClients = 0;
@@ -257,6 +268,8 @@ function buildHealthPayload() {
     };
 }
 
+// Dispatch an inbound HTTP action with a short-lived reqId and wait up to timeoutMs
+// for a Studio tab to validate via AtemActions and reply with cmd: "actionResult".
 function dispatchActionWithAck(payload, { timeoutMs = 400 } = {}) {
     soakMetrics.actionsDispatched++;
     const reqId = `act_${nextAckReqId++}`;
@@ -518,6 +531,8 @@ wss = new WebSocketServer({
     }
 });
 
+// Intercept raw ATEM 10.2 binary command packets (meSE/meSS/auSE/auSS) before
+// atem-connection strips unknown packets, preserving Bus Follow rules locally.
 function attachRawBusMappingInterceptor() {
     const sock = hardwareAtem?.client?.socket;
     if (!sock || typeof sock._parseCommands !== "function" || sock._atemProgHooked) return;
@@ -604,6 +619,8 @@ hardwareAtem.on("error", (err) => {
     broadcast({ type: "error", message: String(err?.message || err) });
 });
 
+// Coalesce high-frequency Fairlight audio level events to ~15Hz (66ms batches) so
+// live meters remain responsive without flooding UI or WebSocket event queues.
 let audioLevelFlushTimer = null;
 let pendingAudioLevels = { master: null, channels: {} };
 function stopAudioLevelFlush() {
@@ -683,6 +700,7 @@ async function handleCommand(ws, msg) {
     const cmd = msg?.cmd;
     if (!cmd) return;
 
+    // Identify full Studio tabs vs read-only remote.html / gfx-output.html viewers
     if (["publishStudioState", "getOscTargets", "addOscTarget", "removeOscTarget", "syncOscFeedbackNow", "actionResult", "pullConfig", "pushConfig"].includes(cmd)) {
         ws._isStudioClient = true;
     }

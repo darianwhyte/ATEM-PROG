@@ -17,7 +17,11 @@ Runs directly from `ATEM-PROG.html` (100% offline, no build step), or via the in
 - **Multi-View 1–4 & USB Capture Slicer**: Configure up to 4 Multi-Views with click-to-switch Popout monitors, feed a USB capture card into the live Multi-View grid slicer, and snap input thumbnails in 1 click.
 - **Official Blackmagic ATEM 1.5 XML & Patch Sheets**: Full XML Export/Import round-trip plus printable Engineering Patch Sheets (HTML/PDF) and CSV manifests.
 - **3 Studio Themes**: Dark Studio, Light Studio, and High Contrast.
-- **iPad / Phone Touch Remote**: Served over LAN (`/remote.html`) with large touch buttons, synced Custom Source Bus Pages, Aux routing, DSKs, Macro pads, and full-screen wireless **Camera Tally Lamp** mode.
+- **iPad / Phone Touch Remote**: Served over LAN (`/remote.html`) with large touch buttons, synced Custom Source Bus Pages, Aux routing, DSKs, **GFX**, **Cues**, Macro pads, and full-screen wireless **Camera Tally Lamp** mode.
+- **Broadcast GFX Studio (`/gfx`)**: 11 built-in live templates, Data Lists, Partial vs Full refresh transitions, separable Webpage outputs (`?out=program`, `?out=foldback`), ATEM Media Pool static baking, `HH:MM:SS` stage timers + speaker messages, Custom Visual + HTML/CSS Designer, and live JSON feeds.
+- **Run-of-Show Cue Stack**: Ordered show rundown (`CueStackEngine`) firing combined Switcher, DSK, Aux, SuperSource, Macro, GFX/Timer, Stream/Record, and timed `Wait` steps via `GO / Prev / Next` across Studio, Switcher panel, Touch Remote, and OSC.
+- **Basic Audio Mixer & Hardware Feedback**: Clean Fairlight & Classic ATEM audio strips (`ON` / `AFV` / `OFF`, dB faders, balance, Master Follow FTB) with 2-way hardware sync and live ~15Hz VU metering.
+- **Two-Way Companion & OSC API**: LAN-guarded `GET /api/variables`, `GET /api/events` (SSE live diffs + removed-key tombstones), correlated `POST /api/action` acks, bidirectional UDP OSC (`ATEM_OSC_PORT` + `ATEM_OSC_FEEDBACK`), and `GET /api/health` soak telemetry.
 
 ---
 
@@ -58,12 +62,31 @@ While the Launcher is running, open the **Touch Remote** LAN URL shown in the La
 
 ## Running the Automated Test Suite
 
-- **Node CLI (Headless):**
+- **Node CLI + Bridge Suite:**
   ```bash
   node tests/run-tests.js
   ```
-- **Browser (Includes native `DOMParser` XML round-trip):**
-  Open `tests.html` (or `http://127.0.0.1:8993/tests.html`).
+- **Headless Browser E2E Suite (Chrome/Edge CDP + native `DOMParser` XML round-trip):**
+  ```bash
+  node tests/run-browser-tests.js
+  ```
+  *(Or open `http://127.0.0.1:8993/tests.html` interactively.)*
+- **Automated Bridge Soak Harness:**
+  ```bash
+  node tests/soak.js --duration=10
+  ```
+- **Portable Release ZIP Packager (Windows):**
+  ```powershell
+  powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1
+  ```
+
+---
+
+## Documentation
+- **[Developer & Codebase Guide (`docs/CODEBASE_GUIDE.md`)](docs/CODEBASE_GUIDE.md)** — Complete script catalog, call flows, and extension recipes
+- **[Architecture & Core Engine (`docs/ARCHITECTURE.md`)](docs/ARCHITECTURE.md)**
+- **[Hardware Bridge, Touch Remote & Two-Way API (`docs/BRIDGE_AND_REMOTE.md`)](docs/BRIDGE_AND_REMOTE.md)**
+- **[Hardware Soak & Packaging Checklist (`docs/HARDWARE_SOAK_CHECKLIST.md`)](docs/HARDWARE_SOAK_CHECKLIST.md)**
 
 ---
 

@@ -97,6 +97,7 @@ function getCue(cueIdOrIndex) {
     return idx >= 0 ? cs.cues[idx] : null;
 }
 
+// Broadcast cue stack mutations; navigation-only standby moves ("cueStackSelect") skip Undo history.
 function notify(reason = "cueStack") {
     const cs = ensureState();
     _listeners.forEach(fn => {
@@ -307,6 +308,8 @@ function captureCurrentStateAsCue(title = "") {
     }, insertIdx);
 }
 
+// Fire a cue sequentially through AtemActions; _fireAbortToken cancels any in-flight
+// cue.wait delay immediately if the operator calls another GO or Reset before it finishes.
 async function fireCue(cueIdOrIndex) {
     const cs = ensureState();
     const idx = getCueIndex(cueIdOrIndex);

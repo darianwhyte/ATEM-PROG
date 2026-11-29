@@ -57,6 +57,7 @@ const OSC_EXAMPLES = [
     "/atem/audio/resetPeaks"
 ];
 
+// Parse a single OSC 1.0 packet: NUL-terminated address + ',tags' + 4-byte aligned args.
 function parseOscPacket(buf) {
     if (!Buffer.isBuffer(buf) || buf.length < 4) return null;
 
@@ -105,6 +106,7 @@ function parseOscPacket(buf) {
     return { address, typeTags, args };
 }
 
+// Parse either a single OSC packet or a recursive '#bundle' container of timestamped elements.
 function parseOscMessages(buf) {
     if (!Buffer.isBuffer(buf) || buf.length < 4) return [];
 
@@ -182,6 +184,8 @@ function normalizeOscTarget(cfg = {}) {
     };
 }
 
+// Manages outbound UDP OSC 1.0 feedback targets (Bitfocus Companion, TouchOSC, etc.).
+// Filters high-frequency '/atem/gfx/timer/*' packets unless target.includeTimers is enabled.
 function createOscFeedbackSender({ addLog, initialTargets = [] } = {}) {
     const logFn = typeof addLog === "function" ? addLog : (() => {});
     const targets = [];
@@ -342,6 +346,7 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
             ? ctx.registerSseClient(res, req)
             : null;
 
+        // Send initial snapshot immediately; keepalive timer is unref'd so unit tests exit cleanly.
         try {
             res.write(`event: snapshot\ndata: ${JSON.stringify({ studio, atem, variables, updatedAt: Date.now() })}\n\n`);
         } catch {}
@@ -518,6 +523,7 @@ async function handleCompanionApiRequest(req, res, ctx = {}) {
             responseMeta = { mode: "action", type: action.type };
         }
 
+        // Use correlated Studio ack when dispatcher is supplied; fall back to fire-and-forget for standalone tests.
         if (typeof ctx.dispatchActionWithAck === "function") {
             const ack = await ctx.dispatchActionWithAck(payload, { timeoutMs: 400 });
             const forwardedClients = Number(ack?.forwardedClients) || 0;
