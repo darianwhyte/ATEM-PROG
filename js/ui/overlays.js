@@ -55,6 +55,7 @@ const OverlaysUI = (() => {
             captureDevices = await LiveVideoManager.listVideoDevices().catch(() => []);
         }
         renderCaptureDrawer(baseCtx);
+        if (typeof enhanceRangeInputs === "function") enhanceRangeInputs(document.getElementById("appOverlayRoot"));
     }
 
     function openStreamRecDrawer() {

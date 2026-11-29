@@ -19,8 +19,16 @@ const {
     parseOscPacket,
     parseOscMessages,
     handleCompanionApiRequest,
-    startOptionalOscUdpServer
+    startOptionalOscUdpServer,
+    createOscFeedbackSender
 } = require("./osc-api");
+const {
+    encodeOscPacket,
+    buildFeedbackVariables,
+    buildOscFeedbackMap,
+    diffMaps,
+    findRemovedKeys
+} = require("./feedback");
 
 const HOST = process.env.ATEM_BRIDGE_HOST || "0.0.0.0";
 const PORT = parseInt(process.env.ATEM_BRIDGE_PORT || "8993", 10);
@@ -96,7 +104,30 @@ function isAllowedWsOrigin(origin, hostHeader) {
 // =========================================================================
 // LOCAL + LAN STATIC HTTP SERVER, LAUNCHER API & COMPANION / OSC API
 // =========================================================================
+function parseOscFeedbackEnv(raw) {
+    if (!raw || typeof raw !== "string") return [];
+    return raw.split(",").map(part => part.trim()).filter(Boolean).map(entry => {
+        const idx = entry.lastIndexOf(":");
+        if (idx <= 0) return null;
+        const host = entry.slice(0, idx).trim();
+        const port = Number(entry.slice(idx + 1).trim());
+        if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null;
+        return { host, port, includeTimers: false, enabled: true };
+    }).filter(Boolean);
+}
+
 let latestStudioState = null;
+let latestGfxState = null;
+let latestGfxData = {};
+let latestFeedbackVars = buildFeedbackVariables(null, { connected: false, ip: "", product: "" });
+let latestOscMap = buildOscFeedbackMap(null, { connected: false, ip: "", product: "" }, { includeTimers: true });
+const sseClients = new Set();
+const pendingActionAcks = new Map();
+let nextAckReqId = 1;
+const oscFeedbackSender = createOscFeedbackSender({
+    addLog,
+    initialTargets: require.main === module ? parseOscFeedbackEnv(process.env.ATEM_OSC_FEEDBACK) : []
+});
 const hardwareAtem = new Atem({ disableMultithreaded: true });
 const busMappingStore = createBusMappingStore();
 const ssBatchInFlight = new Map();
@@ -120,6 +151,19 @@ function broadcast(payload) {
     return count;
 }
 
+function broadcastToStudioClients(payload) {
+    if (!wss) return 0;
+    const raw = JSON.stringify(payload);
+    let count = 0;
+    wss.clients.forEach(client => {
+        if (client.readyState === 1 && client._isStudioClient) {
+            client.send(raw);
+            count++;
+        }
+    });
+    return count;
+}
+
 function getAtemStatusSummary() {
     return {
         connected: isConnected,
@@ -128,18 +172,104 @@ function getAtemStatusSummary() {
     };
 }
 
+function broadcastSse(eventName, payload) {
+    if (!sseClients.size) return;
+    const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    sseClients.forEach((clientRes) => {
+        try {
+            if (clientRes.writableEnded || clientRes.destroyed) {
+                sseClients.delete(clientRes);
+                return;
+            }
+            clientRes.write(frame);
+        } catch {
+            sseClients.delete(clientRes);
+        }
+    });
+}
+
+function emitFeedbackUpdate({ statusChanged = false } = {}) {
+    const atem = getAtemStatusSummary();
+    const nextVars = buildFeedbackVariables(latestStudioState, atem);
+    const nextOsc = buildOscFeedbackMap(latestStudioState, atem, { includeTimers: true });
+    const varDiff = diffMaps(latestFeedbackVars, nextVars);
+    const removedVars = findRemovedKeys(latestFeedbackVars, nextVars);
+    const oscDiff = diffMaps(latestOscMap, nextOsc);
+    latestFeedbackVars = nextVars;
+    latestOscMap = nextOsc;
+
+    if (Object.keys(varDiff).length > 0 || removedVars.length > 0) {
+        broadcastSse("diff", {
+            variables: varDiff,
+            ...(removedVars.length ? { removed: removedVars } : {}),
+            updatedAt: Date.now()
+        });
+    }
+    if (statusChanged) {
+        broadcastSse("status", { atem, updatedAt: Date.now() });
+    }
+    if (Object.keys(oscDiff).length > 0) {
+        oscFeedbackSender.sendEntries(oscDiff);
+    }
+}
+
+function dispatchActionWithAck(payload, { timeoutMs = 400 } = {}) {
+    const reqId = `act_${nextAckReqId++}`;
+    const forwardedClients = broadcastToStudioClients({ ...payload, reqId });
+    if (forwardedClients === 0) {
+        return Promise.resolve({ ok: true, pending: true, forwardedClients: 0 });
+    }
+    return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+            pendingActionAcks.delete(reqId);
+            resolve({ ok: true, pending: true, forwardedClients });
+        }, Math.max(50, Number(timeoutMs) || 400));
+        timer.unref?.();
+        pendingActionAcks.set(reqId, {
+            resolve: (result) => resolve({ ...result, forwardedClients }),
+            timer
+        });
+    });
+}
+
 function buildCompactHardwareSnapshot() {
     return buildCompactHardwareSnapshotFor(hardwareAtem.state || {}, busMappingStore);
 }
 
 const server = http.createServer(async (req, res) => {
     try {
-        // Companion & Automation HTTP/OSC endpoints
+        // Companion, GFX Data & Automation HTTP/OSC endpoints
         const handledCompanion = await handleCompanionApiRequest(req, res, {
             getStudioState: () => latestStudioState,
             getAtemStatus: getAtemStatusSummary,
+            getFeedbackVariables: () => latestFeedbackVars,
+            registerSseClient: (clientRes) => {
+                sseClients.add(clientRes);
+                return () => sseClients.delete(clientRes);
+            },
+            getOscTargets: () => oscFeedbackSender.listTargets(),
+            addOscTarget: (cfg) => {
+                const resTarget = oscFeedbackSender.addTarget(cfg);
+                if (resTarget.ok) {
+                    oscFeedbackSender.sendFullSync(latestOscMap, resTarget.target.id);
+                    broadcast({ type: "oscTargets", targets: oscFeedbackSender.listTargets() });
+                }
+                return resTarget;
+            },
+            removeOscTarget: (id) => {
+                const resRemove = oscFeedbackSender.removeTarget(id);
+                broadcast({ type: "oscTargets", targets: oscFeedbackSender.listTargets() });
+                return resRemove;
+            },
             isLocalOrLanRequest,
-            forwardToStudioClients: broadcast
+            forwardToStudioClients: broadcastToStudioClients,
+            dispatchActionWithAck,
+            getGfxData: () => latestGfxData,
+            updateGfxData: (body, { replace = false } = {}) => {
+                latestGfxData = replace ? { ...body } : { ...latestGfxData, ...body };
+                broadcast({ type: "gfxDataPush", data: latestGfxData });
+                return latestGfxData;
+            }
         });
         if (handledCompanion) return;
 
@@ -160,12 +290,14 @@ const server = http.createServer(async (req, res) => {
                     local: `http://127.0.0.1:${PORT}/`,
                     launcher: `http://127.0.0.1:${PORT}/launcher.html`,
                     remoteLocal: `http://127.0.0.1:${PORT}/remote.html`,
+                    gfxLocal: `http://127.0.0.1:${PORT}/gfx`,
                     tests: `http://127.0.0.1:${PORT}/tests.html`,
                     lan: lanIps.map(item => ({
                         iface: item.iface,
                         ip: item.address,
                         studio: `http://${item.address}:${PORT}/`,
-                        remote: `http://${item.address}:${PORT}/remote.html`
+                        remote: `http://${item.address}:${PORT}/remote.html`,
+                        gfx: `http://${item.address}:${PORT}/gfx`
                     }))
                 },
                 logs: serviceLogs.slice(-30)
@@ -271,12 +403,13 @@ const server = http.createServer(async (req, res) => {
             ssBatchPending.clear();
             addLog("Disconnected from ATEM hardware.");
             broadcast({ type: "status", connected: false, ip: currentIp, product: "" });
+            emitFeedbackUpdate({ statusChanged: true });
             res.writeHead(200, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ ok: true }));
             return;
         }
 
-        const relPath = reqPath === "/" ? "ATEM-PROG.html" : reqPath.replace(/^\/+/, "");
+        const relPath = reqPath === "/" ? "ATEM-PROG.html" : reqPath === "/gfx" ? "gfx-output.html" : reqPath.replace(/^\/+/, "");
         const resolved = path.resolve(APP_ROOT, relPath);
 
         // Strictly prevent escaping APP_ROOT or serving bridge/node_modules
@@ -378,6 +511,7 @@ hardwareAtem.on("connected", () => {
         product: hardwareAtem.state?.info?.productIdentifier || "ATEM Switcher"
     });
     broadcast({ type: "state", snapshot: buildCompactHardwareSnapshot() });
+    emitFeedbackUpdate({ statusChanged: true });
 });
 
 hardwareAtem.on("disconnected", () => {
@@ -388,6 +522,7 @@ hardwareAtem.on("disconnected", () => {
     ssBatchPending.clear();
     console.log("[ATEM Bridge] Disconnected from ATEM.");
     broadcast({ type: "status", connected: false, ip: currentIp, product: "" });
+    emitFeedbackUpdate({ statusChanged: true });
 });
 
 hardwareAtem.on("error", (err) => {
@@ -429,6 +564,10 @@ async function handleCommand(ws, msg) {
     const cmd = msg?.cmd;
     if (!cmd) return;
 
+    if (["publishStudioState", "getOscTargets", "addOscTarget", "removeOscTarget", "syncOscFeedbackNow", "actionResult", "pullConfig", "pushConfig"].includes(cmd)) {
+        ws._isStudioClient = true;
+    }
+
     if (cmd === "discover") {
         addLog("Scanning LAN for Blackmagic ATEM switchers via mDNS...");
         const devices = await discoverBlackmagicDevices(Number(msg.timeoutMs) || 2200);
@@ -443,11 +582,63 @@ async function handleCommand(ws, msg) {
         wss.clients.forEach(client => {
             if (client !== ws && client.readyState === 1) client.send(raw);
         });
+        emitFeedbackUpdate();
+        return;
+    }
+
+    if (cmd === "actionResult" && msg.reqId) {
+        const entry = pendingActionAcks.get(msg.reqId);
+        if (entry) {
+            clearTimeout(entry.timer);
+            pendingActionAcks.delete(msg.reqId);
+            entry.resolve({
+                ok: !!msg.ok,
+                action: msg.action || null,
+                error: msg.error || null
+            });
+        }
+        return;
+    }
+
+    if (cmd === "getOscTargets") {
+        ws.send(JSON.stringify({ type: "oscTargets", targets: oscFeedbackSender.listTargets() }));
+        return;
+    }
+
+    if (cmd === "addOscTarget") {
+        const resTarget = oscFeedbackSender.addTarget(msg.target || msg);
+        if (!resTarget.ok) {
+            ws.send(JSON.stringify({ type: "error", message: resTarget.error }));
+            return;
+        }
+        oscFeedbackSender.sendFullSync(latestOscMap, resTarget.target.id);
+        broadcast({ type: "oscTargets", targets: oscFeedbackSender.listTargets() });
+        return;
+    }
+
+    if (cmd === "removeOscTarget") {
+        oscFeedbackSender.removeTarget(msg.id);
+        broadcast({ type: "oscTargets", targets: oscFeedbackSender.listTargets() });
+        return;
+    }
+
+    if (cmd === "syncOscFeedbackNow") {
+        const count = oscFeedbackSender.sendFullSync(latestOscMap, msg.targetId || null);
+        addLog(`OSC feedback full sync sent (${count} packet(s)).`);
+        return;
+    }
+
+    if (cmd === "publishGfxState" && msg.gfx) {
+        latestGfxState = msg.gfx;
+        const raw = JSON.stringify({ type: "gfxState", gfx: latestGfxState });
+        wss.clients.forEach(client => {
+            if (client !== ws && client.readyState === 1) client.send(raw);
+        });
         return;
     }
 
     if (cmd === "remoteAction" && msg.action) {
-        broadcast({ type: "remoteAction", action: msg.action });
+        broadcastToStudioClients({ type: "remoteAction", action: msg.action, ...(msg.reqId ? { reqId: msg.reqId } : {}) });
         return;
     }
 
@@ -495,6 +686,10 @@ wss.on("connection", (ws) => {
     if (latestStudioState) {
         ws.send(JSON.stringify({ type: "studioState", studio: latestStudioState }));
     }
+    if (latestGfxState) {
+        ws.send(JSON.stringify({ type: "gfxState", gfx: latestGfxState }));
+    }
+    ws.send(JSON.stringify({ type: "oscTargets", targets: oscFeedbackSender.listTargets() }));
 
     ws.on("message", (raw) => {
         try {
@@ -526,7 +721,7 @@ if (require.main === module) {
     if (oscPort > 0) {
         startOptionalOscUdpServer({
             port: oscPort,
-            onOscMessage: (m) => broadcast({ type: "oscAction", address: m.address, args: m.args }),
+            onOscMessage: (m) => broadcastToStudioClients({ type: "oscAction", address: m.address, args: m.args }),
             addLog
         });
     }
@@ -538,5 +733,11 @@ module.exports = {
     flushSSBoxesBatch,
     parseOscPacket,
     parseOscMessages,
-    handleCompanionApiRequest
+    handleCompanionApiRequest,
+    createOscFeedbackSender,
+    encodeOscPacket,
+    buildFeedbackVariables,
+    buildOscFeedbackMap,
+    diffMaps,
+    findRemovedKeys
 };

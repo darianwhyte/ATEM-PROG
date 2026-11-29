@@ -171,6 +171,7 @@
             <button class="remote-nav-btn" data-tab="dest">Dest / Aux</button>
             <button class="remote-nav-btn" data-tab="ss" id="tabBtnSS" style="display:none;">SuperSource</button>
             <button class="remote-nav-btn" data-tab="dsk">DSK</button>
+            <button class="remote-nav-btn" data-tab="gfx">GFX</button>
             <button class="remote-nav-btn" data-tab="macros">Macros</button>
             <button class="remote-nav-btn" data-tab="tally">Tally</button>
         </div>
@@ -225,6 +226,8 @@
     let tallyME = Number.isInteger(saved.tallyME) ? saved.tallyME : 0;
     let tallyWatchSrc = typeof saved.tallyWatchSrc === "string" ? saved.tallyWatchSrc : "input1";
     let ssAnimate = saved.ssAnimate !== undefined ? !!saved.ssAnimate : true;
+    let gfxOutFilter = typeof saved.gfxOutFilter === "string" ? saved.gfxOutFilter : "all";
+    const gfxDraftMsgs = {};
 
     let studio = null;
     let ws = null;
@@ -234,7 +237,7 @@
             localStorage.setItem(PREFS_KEY, JSON.stringify({
                 themeIdx, activeTab, activeME, activeSS, buttonScale,
                 busFilters, busRows, verticalBus, transSections, gangTargets,
-                destSubMode, selectedDestKey, destPreviewMap, macroBank, tallyME, tallyWatchSrc, ssAnimate
+                destSubMode, selectedDestKey, destPreviewMap, macroBank, tallyME, tallyWatchSrc, ssAnimate, gfxOutFilter
             }));
         } catch {}
     }
@@ -285,6 +288,19 @@
         if (!hasSS && activeTab === "ss") {
             activeTab = "switch";
             syncHeaderControls();
+        }
+        const remBody = document.getElementById("remBody");
+        const ae = document.activeElement;
+        const isEditingInput = !!(ae && remBody?.contains(ae) && ["INPUT", "TEXTAREA", "SELECT"].includes(ae.tagName));
+        if (isEditingInput) {
+            // Patch live GFX timer readouts in place so 1Hz timer ticks don't blur focused inputs
+            (studio?.gfx?.cues || []).forEach(c => {
+                if (!c?.timer) return;
+                remBody.querySelectorAll("[data-rem-gfx-tdisp]").forEach(el => {
+                    if (el.dataset.remGfxTdisp === c.id) el.textContent = String(c.timer.display || "");
+                });
+            });
+            return;
         }
         renderClipStrip();
         render();
@@ -908,6 +924,113 @@
         body.querySelectorAll("[data-dsk-fill]").forEach(s => s.addEventListener("change", (e) => sendAction({ type: "dsk.setSource", dsk: Number(s.dataset.dskFill), source: e.target.value })));
     }
 
+    function renderGfxTab(body) {
+        const gfx = studio?.gfx || null;
+        if (!gfx) {
+            body.innerHTML = `<div class="muted">Broadcast GFX engine is unavailable on this host.</div>`;
+            return;
+        }
+        const outputs = Array.isArray(gfx.outputs) ? gfx.outputs : [];
+        const cues = Array.isArray(gfx.cues) ? gfx.cues : [];
+        if (gfxOutFilter !== "all" && !outputs.some(o => o.id === gfxOutFilter)) gfxOutFilter = "all";
+        const visible = cues.filter(c => gfxOutFilter === "all" || c.outputId === gfxOutFilter);
+        const anyOnAir = cues.some(c => c.onAir);
+
+        body.innerHTML = `
+            <div class="remote-subrow" style="justify-content:space-between;">
+                <div class="remote-subrow">
+                    <button class="remote-pill-btn sm ${gfxOutFilter === "all" ? "active" : ""}" data-gfx-filter="all">All (${cues.length})</button>
+                    ${outputs.map(o => `<button class="remote-pill-btn sm ${gfxOutFilter === o.id ? "active" : ""}" data-gfx-filter="${esc(o.id)}">${esc(o.name)}</button>`).join("")}
+                </div>
+                <button class="remote-pill-btn ${anyOnAir ? "amber-on" : ""}" id="btnRemGfxOutAll" ${anyOnAir ? "" : "disabled"}>■ OUT ALL</button>
+            </div>
+            <div class="custom-me-grid">
+                ${visible.map(c => {
+                    const t = c.timer;
+                    const draft = gfxDraftMsgs[c.id] !== undefined ? gfxDraftMsgs[c.id] : (t?.message || "");
+                    return `
+                        <div class="me-desk-card" data-rem-gfxcue="${esc(c.id)}" style="${c.onAir ? "border-color:var(--pgm);" : ""}">
+                            <div class="field-row" style="justify-content:space-between; gap:6px;">
+                                <strong style="font-size:15px;">${esc(c.name)}</strong>
+                                <div class="field-row" style="gap:4px;">
+                                    ${c.onAir ? `<span class="macro-impact-pill red">ON AIR</span>` : ""}
+                                    <span class="badge">${esc(c.outputName || c.outputId)}</span>
+                                </div>
+                            </div>
+                            <div class="muted" style="font-size:12px;">
+                                ${esc(c.summary || "Ready")}${c.itemCount > 1 ? ` · Item ${c.activeItemIndex + 1}/${c.itemCount}` : ""}
+                            </div>
+                            <div class="take-bar" style="grid-template-columns:${c.onAir ? "1fr 0.7fr" : "1fr"};">
+                                <button class="btn ${c.onAir ? "btn-pgm solid" : "btn-accent-soft"} take-big" data-rem-gfx-take="${esc(c.id)}">${c.onAir ? "UPDATE" : "TAKE"}</button>
+                                ${c.onAir ? `<button class="btn take-big" data-rem-gfx-out="${esc(c.outputId)}:${esc(c.channelId)}">OUT</button>` : ""}
+                            </div>
+                            ${c.itemCount > 1 ? `
+                                <div class="remote-subrow" style="justify-content:space-between;">
+                                    <button class="remote-pill-btn" data-rem-gfx-step="${esc(c.id)}:-1" style="flex:1; justify-content:center;">◀ Prev</button>
+                                    <button class="remote-pill-btn" data-rem-gfx-step="${esc(c.id)}:1" style="flex:1; justify-content:center;">Next ▶</button>
+                                </div>
+                            ` : ""}
+                            ${t ? `
+                                <div style="padding:8px 10px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border); display:flex; flex-direction:column; gap:7px;">
+                                    <div class="field-row" style="justify-content:space-between;">
+                                        <span class="mono" data-rem-gfx-tdisp="${esc(c.id)}" style="font-size:22px; font-weight:900;">${esc(t.display)}</span>
+                                        <div class="remote-subrow">
+                                            ${t.mode !== "clock" && t.mode !== "countToEnd" ? `
+                                                <button class="remote-pill-btn sm ${t.running ? "amber-on" : "pvw-on"}" data-rem-gfx-ttog="${esc(c.id)}" data-running="${t.running ? "1" : "0"}">${t.running ? "⏸ Pause" : "▶ Start"}</button>
+                                            ` : ""}
+                                            ${t.mode !== "clock" ? `<button class="remote-pill-btn sm" data-rem-gfx-trst="${esc(c.id)}">↺ Reset</button>` : ""}
+                                        </div>
+                                    </div>
+                                    ${t.mode !== "clock" ? `
+                                        <div class="remote-subrow">
+                                            ${[[-60,"-1m"],[60,"+1m"],[300,"+5m"]].map(([d, l]) => `
+                                                <button class="remote-pill-btn sm" data-rem-gfx-tadj="${esc(c.id)}:${d}" style="flex:1; justify-content:center;">${l}</button>
+                                            `).join("")}
+                                        </div>
+                                    ` : ""}
+                                    <div class="remote-subrow">
+                                        <input type="text" data-rem-gfx-msg="${esc(c.id)}" value="${esc(draft)}" placeholder="Speaker message..." style="flex:1; min-width:120px; padding:6px 8px; font-size:12px;">
+                                        <button class="remote-pill-btn sm ${t.messageVisible ? "pgm-on" : "active"}" data-rem-gfx-msgpush="${esc(c.id)}" data-vis="${t.messageVisible ? "1" : "0"}">${t.messageVisible ? "Hide" : "Push"}</button>
+                                    </div>
+                                </div>
+                            ` : ""}
+                        </div>
+                    `;
+                }).join("") || `<div class="muted">No GFX cues found for this output.</div>`}
+            </div>
+        `;
+
+        body.querySelectorAll("[data-gfx-filter]").forEach(b => b.addEventListener("click", () => { gfxOutFilter = b.dataset.gfxFilter; persistPrefs(); render(); }));
+        body.querySelector("#btnRemGfxOutAll")?.addEventListener("click", () => sendAction({ type: "gfx.outAll" }));
+        body.querySelectorAll("[data-rem-gfx-take]").forEach(b => b.addEventListener("click", () => sendAction({ type: "gfx.take", cueId: b.dataset.remGfxTake })));
+        body.querySelectorAll("[data-rem-gfx-out]").forEach(b => b.addEventListener("click", () => {
+            const [outputId, channelId] = b.dataset.remGfxOut.split(":");
+            sendAction({ type: "gfx.out", outputId, channelId });
+        }));
+        body.querySelectorAll("[data-rem-gfx-step]").forEach(b => b.addEventListener("click", () => {
+            const [cueId, delta] = b.dataset.remGfxStep.split(":");
+            sendAction({ type: "gfx.stepItem", cueId, delta: Number(delta) || 1 });
+        }));
+        body.querySelectorAll("[data-rem-gfx-ttog]").forEach(b => b.addEventListener("click", () => {
+            sendAction({ type: b.dataset.running === "1" ? "gfx.timerPause" : "gfx.timerStart", cueId: b.dataset.remGfxTtog });
+        }));
+        body.querySelectorAll("[data-rem-gfx-trst]").forEach(b => b.addEventListener("click", () => sendAction({ type: "gfx.timerReset", cueId: b.dataset.remGfxTrst })));
+        body.querySelectorAll("[data-rem-gfx-tadj]").forEach(b => b.addEventListener("click", () => {
+            const [cueId, sec] = b.dataset.remGfxTadj.split(":");
+            sendAction({ type: "gfx.timerAdjust", cueId, deltaSec: Number(sec) || 60 });
+        }));
+        body.querySelectorAll("[data-rem-gfx-msg]").forEach(inp => inp.addEventListener("input", () => {
+            gfxDraftMsgs[inp.dataset.remGfxMsg] = inp.value;
+        }));
+        body.querySelectorAll("[data-rem-gfx-msgpush]").forEach(b => b.addEventListener("click", () => {
+            const cueId = b.dataset.remGfxMsgpush;
+            const isVis = b.dataset.vis === "1";
+            const msgInp = Array.from(body.querySelectorAll("[data-rem-gfx-msg]")).find(el => el.dataset.remGfxMsg === cueId);
+            const text = msgInp ? msgInp.value : (gfxDraftMsgs[cueId] || "");
+            sendAction({ type: "gfx.timerMessage", cueId, visible: !isVis, message: text });
+        }));
+    }
+
     function renderMacrosTab(body) {
         const macs = studio.macros || [];
         const populatedBanks = Array.from(new Set(macs.map(m => Math.floor(Number(m.index) / 10)))).sort((a, b) => a - b);
@@ -973,6 +1096,9 @@
     function render() {
         const body = document.getElementById("remBody");
         if (!studio) return;
+        const activeMsgId = document.activeElement?.dataset?.remGfxMsg || null;
+        const selStart = activeMsgId ? document.activeElement.selectionStart : null;
+        const selEnd = activeMsgId ? document.activeElement.selectionEnd : null;
         const savedTop = body.scrollTop;
         const mes = studio.mixEffects || [];
         const pages = getBusPages();
@@ -982,10 +1108,18 @@
         else if (activeTab === "dest") renderDestTab(body, pages);
         else if (activeTab === "ss") renderSuperSourceTab(body);
         else if (activeTab === "dsk") renderDSKTab(body);
+        else if (activeTab === "gfx") renderGfxTab(body);
         else if (activeTab === "macros") renderMacrosTab(body);
         else if (activeTab === "tally") renderTallyTab(body, mes);
 
         body.scrollTop = savedTop;
+        if (activeMsgId && activeTab === "gfx") {
+            const nextInp = body.querySelector(`[data-rem-gfx-msg="${activeMsgId}"]`);
+            if (nextInp) {
+                nextInp.focus();
+                if (selStart !== null && selEnd !== null) nextInp.setSelectionRange(selStart, selEnd);
+            }
+        }
     }
 
     document.querySelectorAll("#remTabs [data-tab]").forEach(btn => {

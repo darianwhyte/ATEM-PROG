@@ -1110,6 +1110,80 @@ export function renderBlockHtml(blockKey, fallbackMeWs, ctx) {
         return shell("Quick USK, SS & Media Sources", rightHtml, body);
     }
 
+    if (type === "gfx") {
+        const g = state.gfx || {};
+        const outputs = Array.isArray(g.outputs) ? g.outputs : [];
+        const cues = Array.isArray(g.cues) ? g.cues : [];
+        const outFilter = activeLayout.panelState?.[blockKey]?.gfxOutput || "all";
+        const visibleCues = cues.filter(c => outFilter === "all" || (c.outputId || "program") === outFilter);
+        const liveMap = g.liveSlots || {};
+        const anyOnAir = Object.values(liveMap).some(s => s?.state === "on" && s.onAirCueId);
+        const gfxEng = typeof globalThis !== "undefined" ? globalThis.GfxEngine : null;
+
+        const rightHtml = `
+            <select data-sw-gfx-outfilter="${esc(blockKey)}" style="width:auto; padding:2px 6px; font-size:10px;" title="Filter cues by GFX Output">
+                <option value="all" ${outFilter === "all" ? "selected" : ""}>All Outputs</option>
+                ${outputs.map(o => `<option value="${esc(o.id)}" ${outFilter === o.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}
+            </select>
+            <button type="button" class="btn btn-xs ${anyOnAir ? "btn-amber solid" : ""}" data-sw-gfx-outall title="Clear all live GFX layers" ${anyOnAir ? "" : "disabled"}>■ OUT ALL</button>
+            <button type="button" class="btn btn-xs btn-ghost" data-sw-open-gfx title="Open full Broadcast GFX Studio">Studio ↗</button>
+        `;
+
+        const body = visibleCues.length ? `
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(${isSm ? "165px" : "205px"}, 1fr)); gap:7px;">
+                ${visibleCues.map(cue => {
+                    const outId = cue.outputId || "program";
+                    const chId = cue.channelId || "main";
+                    const outObj = outputs.find(o => o.id === outId);
+                    const slot = liveMap[`${outId}:${chId}`] || (outId === "program" ? g.channels?.find(ch => ch.id === chId) : null);
+                    const isOnAir = slot?.state === "on" && slot.onAirCueId === cue.id;
+                    const resolved = gfxEng?.resolveCueFields?.(cue) || cue.fields || {};
+                    const summary = resolved.title || resolved.author || resolved.heading || resolved.label || resolved.teamA || resolved.text || cue.templateId || "";
+                    const items = Array.isArray(cue.items) ? cue.items : [];
+                    const timer = g.timers?.[cue.id] || null;
+                    const hasMsgBtn = !!timer && (!!timer.messageVisible || !!String(timer.message || "").trim());
+                    return `
+                        <div style="padding:7px 9px; border-radius:7px; background:var(--bg-elevated); border:1px solid ${isOnAir ? "var(--pgm-border)" : "var(--border)"}; display:flex; flex-direction:column; gap:5px;">
+                            <div class="field-row" style="justify-content:space-between; gap:4px; min-width:0;">
+                                <strong style="font-size:${isSm ? "11px" : "12px"}; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(cue.name)}</strong>
+                                <div class="field-row" style="gap:3px; flex-shrink:0;">
+                                    ${isOnAir ? `<span class="badge red" style="font-size:9px;">AIR</span>` : ""}
+                                    <span class="badge" style="font-size:9px;">${esc(outObj?.name || outId)}</span>
+                                </div>
+                            </div>
+                            <div class="muted" style="font-size:10.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                                ${esc(summary)}${items.length > 1 ? ` · ${(cue.activeItemIndex || 0) + 1}/${items.length}` : ""}
+                            </div>
+                            ${timer ? `
+                                <div class="field-row" style="justify-content:space-between; gap:4px; padding:3px 6px; border-radius:5px; background:var(--bg-surface); border:1px solid var(--border);">
+                                    <span class="mono" data-sw-gfx-timer="${esc(cue.id)}" style="font-size:12px; font-weight:800;">${esc(resolved._timerDisplay || "05:00")}</span>
+                                    <div class="field-row" style="gap:2px;">
+                                        ${timer.mode !== "clock" && timer.mode !== "countToEnd" ? `<button type="button" class="btn btn-xs ${timer.running ? "btn-amber" : "btn-pvw solid"}" data-sw-gfx-ttoggle="${esc(cue.id)}" data-running="${timer.running ? "1" : "0"}">${timer.running ? "⏸" : "▶"}</button>` : ""}
+                                        ${timer.mode !== "clock" ? `<button type="button" class="btn btn-xs" data-sw-gfx-treset="${esc(cue.id)}" title="Reset Timer">↺</button><button type="button" class="btn btn-xs" data-sw-gfx-tadj="${esc(cue.id)}:60" title="Add 1 minute">+1m</button>` : ""}
+                                        ${hasMsgBtn ? `<button type="button" class="btn btn-xs ${timer.messageVisible ? "btn-pgm solid" : "btn-accent-soft"}" data-sw-gfx-tmsg="${esc(cue.id)}" data-vis="${timer.messageVisible ? "1" : "0"}">${timer.messageVisible ? "Hide" : "Msg"}</button>` : ""}
+                                    </div>
+                                </div>
+                            ` : ""}
+                            <div class="field-row" style="justify-content:space-between; gap:4px;">
+                                <div class="field-row" style="gap:3px; flex:1;">
+                                    <button type="button" class="btn btn-xs ${isOnAir ? "btn-pgm solid" : "btn-accent-soft"}" data-sw-gfx-take="${esc(cue.id)}" style="flex:1;">${isOnAir ? "Update" : "Take"}</button>
+                                    ${isOnAir ? `<button type="button" class="btn btn-xs" data-sw-gfx-cueout="${esc(outId)}:${esc(chId)}">Out</button>` : ""}
+                                </div>
+                                ${items.length > 1 ? `
+                                    <div class="field-row" style="gap:2px;">
+                                        <button type="button" class="btn btn-xs" data-sw-gfx-step="${esc(cue.id)}:-1" title="Previous item">◀</button>
+                                        <button type="button" class="btn btn-xs" data-sw-gfx-step="${esc(cue.id)}:1" title="Next item">▶</button>
+                                    </div>
+                                ` : ""}
+                            </div>
+                        </div>
+                    `;
+                }).join("")}
+            </div>
+        ` : `<div class="muted" style="font-size:11px;">No GFX cues on this output. Open <strong>GFX Studio</strong> to add cues.</div>`;
+        return shell("Broadcast GFX", rightHtml, body);
+    }
+
     if (type === "streamRec") {
         const st = state.streaming || {};
         const rec = state.recording || {};

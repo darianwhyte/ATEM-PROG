@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Cache-Control" content="no-store, no-cache, must-revalidate">
+    <title>ATEM-PROG Live GFX Output</title>
+    <link rel="icon" type="image/svg+xml" href="assets/atem-prog-icon.svg">
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: transparent;
+            user-select: none;
+        }
+        body.bg-transparent   { background: transparent; }
+        body.bg-chromaGreen   { background: #00b140; }
+        body.bg-chromaMagenta { background: #ff00ff; }
+        body.bg-lumaBlack     { background: #000000; }
+        body.bg-keyMatte      { background: #000000; }
+
+        #gfxViewport {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+        #gfxScaleWrap {
+            width: 1920px;
+            height: 1080px;
+            transform-origin: center center;
+            flex-shrink: 0;
+        }
+    </style>
+</head>
+<body class="bg-transparent" title="Double-click to toggle fullscreen">
+    <div id="gfxViewport">
+        <div id="gfxScaleWrap">
+            <div id="gfxStageRoot" class="gfx-stage-root"></div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { GFX_BASE_CSS, renderCueHtml, resolveCueFields, getBuiltinTemplate, formatClockNow, buildCueTransformCss } from "./js/gfx/templates.js";
+
+        // Inject shared broadcast stylesheet
+        const styleEl = document.createElement("style");
+        styleEl.textContent = GFX_BASE_CSS;
+        document.head.appendChild(styleEl);
+
+        const params = new URLSearchParams(location.search);
+        const outFilter = params.get("out") || "program";
+        const bgMode = params.get("bg") || "transparent";
+        const chFilter = (params.get("ch") || "all").toLowerCase();
+
+        document.title = `ATEM-PROG GFX · ${outFilter}`;
+        document.body.className = `bg-${bgMode}`;
+        const root = document.getElementById("gfxStageRoot");
+        if (bgMode === "keyMatte") root.classList.add("bg-keyMatte");
+
+        const scaleWrap = document.getElementById("gfxScaleWrap");
+        function updateScale() {
+            const sx = window.innerWidth / 1920;
+            const sy = window.innerHeight / 1080;
+            const scale = Math.min(sx, sy);
+            scaleWrap.style.transform = `scale(${scale})`;
+        }
+        updateScale();
+        window.addEventListener("resize", updateScale);
+        document.body.addEventListener("dblclick", () => {
+            if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+            else document.exitFullscreen?.().catch(() => {});
+        });
+
+        // Track active channel slots for Partial vs Full Refresh transitions
+        const channelSlots = new Map(); // channelId -> { el, cueId, signature }
+        let latestGfx = null;
+
+        function ensureChannelSlot(channelId) {
+            let entry = channelSlots.get(channelId);
+            if (!entry) {
+                const el = document.createElement("div");
+                el.className = "gfx-channel-slot";
+                el.dataset.channel = channelId;
+                root.appendChild(el);
+                entry = { el, cueId: null, outTimer: null, exitEl: null };
+                channelSlots.set(channelId, entry);
+            }
+            return entry;
+        }
+
+        function applyPartialUpdate(entry, cue, theme, runtime) {
+            const customList = runtime?.customTemplates || [];
+            const tpl = customList.find(t => t.id === cue.templateId) || getBuiltinTemplate(cue.templateId);
+            const resolved = resolveCueFields(cue, tpl, runtime?.dataFeedData || {}, runtime);
+            let patchedAny = false;
+
+            const trWrap = entry.el.querySelector(".gfx-cue-transform");
+            if (trWrap) {
+                const tm = buildCueTransformCss(cue, tpl, resolved);
+                trWrap.className = tm.posClass ? `gfx-cue-transform ${tm.posClass}` : "gfx-cue-transform";
+                trWrap.style.transformOrigin = tm.origin;
+                trWrap.style.transform = tm.transformStyle;
+            }
+
+            const nodes = entry.el.querySelectorAll("[data-gfx-field]");
+            nodes.forEach(node => {
+                const key = node.dataset.gfxField;
+                if (key === "_clock") {
+                    node.textContent = formatClockNow(false);
+                    return;
+                }
+                if (resolved[key] === undefined) return;
+                const nextText = String(resolved[key]);
+                if (node.textContent !== nextText) {
+                    node.textContent = nextText;
+                    if (key !== "_timerDisplay" && key !== "_timerMessage") {
+                        node.classList.remove("gfx-field-swap");
+                        void node.offsetWidth;
+                        node.classList.add("gfx-field-swap");
+                    }
+                    patchedAny = true;
+                }
+                if (key === "_timerDisplay") {
+                    node.style.display = resolved._timerMessageReplace ? "none" : "";
+                    node.classList.toggle("is-warn", !!resolved._timerWarn);
+                    node.classList.toggle("is-low", !!resolved._timerLow);
+                    node.classList.toggle("is-over", !!resolved._timerOver);
+                }
+                if (key === "_timerMessage") {
+                    node.style.display = resolved._timerMessageVisible ? "block" : "none";
+                    node.classList.toggle("is-flash", !!resolved._timerMessageFlash);
+                    node.classList.toggle("is-replace", !!resolved._timerMessageReplace);
+                }
+            });
+
+            const progWrap = entry.el.querySelector(".gfx-timer-progress");
+            if (progWrap) {
+                progWrap.style.display = (resolved._timerMode === "clock" || resolved._timerMessageReplace || resolved.showProgress === false) ? "none" : "";
+            }
+
+            const fillEl = entry.el.querySelector(".gfx-timer-progress-fill");
+            if (fillEl) {
+                fillEl.style.width = `${Math.max(0, Math.min(100, Number(resolved._timerProgressPct ?? 100)))}%`;
+                fillEl.classList.toggle("is-warn", !!resolved._timerWarn);
+                fillEl.classList.toggle("is-low", !!resolved._timerLow);
+                fillEl.classList.toggle("is-over", !!resolved._timerOver);
+            }
+            return patchedAny;
+        }
+
+        function animateOut(entry) {
+            if (entry.outTimer) { clearTimeout(entry.outTimer); entry.outTimer = null; }
+            const wrap = entry.el.querySelector(".gfx-cue-wrap");
+            if (!wrap || !entry.cueId) {
+                entry.el.innerHTML = "";
+                entry.cueId = null;
+                return;
+            }
+            const cue = (latestGfx?.cues || []).find(c => c.id === entry.cueId);
+            const tpl = cue
+                ? ((latestGfx?.customTemplates || []).find(t => t.id === cue.templateId) || getBuiltinTemplate(cue.templateId))
+                : null;
+            const outAnim = cue?.animOut || tpl?.defaultAnimOut || "fade";
+            if (outAnim === "none") {
+                entry.el.innerHTML = "";
+                entry.cueId = null;
+                return;
+            }
+            wrap.className = `gfx-cue-wrap gfx-anim-out-${outAnim}`;
+            entry.outTimer = setTimeout(() => {
+                entry.el.innerHTML = "";
+                entry.cueId = null;
+                entry.outTimer = null;
+            }, 340);
+        }
+
+        function getActiveSlotsForOutput(gfx) {
+            const slots = [];
+            const liveMap = gfx.liveSlots || {};
+            if (outFilter === "all") {
+                Object.values(liveMap).forEach(s => { if (s) slots.push(s); });
+                return slots;
+            }
+            (gfx.channels || []).forEach(ch => {
+                const key = `${outFilter}:${ch.id}`;
+                const s = liveMap[key];
+                if (s) slots.push(s);
+                else if (outFilter === "program") slots.push({ ...ch, outputId: "program", channelId: ch.id });
+                else slots.push({ outputId: outFilter, channelId: ch.id, onAirCueId: null, state: "off" });
+            });
+            return slots;
+        }
+
+        function renderChannel(slot, gfx) {
+            const chId = slot.channelId || slot.id;
+            if (chFilter !== "all" && chId.toLowerCase() !== chFilter) return;
+            const slotKey = `${slot.outputId || outFilter}:${chId}`;
+            const entry = ensureChannelSlot(slotKey);
+            const isOnAir = slot.state === "on" && !!slot.onAirCueId;
+            const cue = isOnAir ? (gfx.cues || []).find(c => c.id === slot.onAirCueId) : null;
+
+            if (!cue) {
+                if (entry.cueId) animateOut(entry);
+                return;
+            }
+
+            const runtime = {
+                timer: gfx.timers?.[cue.id] || null,
+                nowMs: Date.now(),
+                dataFeedData: gfx.dataFeed?.data || gfx.dataFeed || {},
+                customTemplates: gfx.customTemplates || [],
+                animState: "in"
+            };
+
+            const isSameCue = entry.cueId === cue.id && entry.el.querySelector("[data-gfx-cue]");
+            const hint = gfx.updateHint;
+            const tpl = (gfx.customTemplates || []).find(t => t.id === cue.templateId) || getBuiltinTemplate(cue.templateId);
+            const hintMatch = hint && hint.channelId === chId && (!hint.outputId || hint.outputId === (slot.outputId || outFilter));
+            const updateMode = (hintMatch && hint.mode) ? hint.mode : (cue.updateMode || tpl.defaultUpdateMode || "full");
+
+            // Partial refresh: update dynamic fields smoothly in place without tearing down outer card!
+            if (isSameCue && updateMode === "partial") {
+                if (entry.outTimer) { clearTimeout(entry.outTimer); entry.outTimer = null; }
+                applyPartialUpdate(entry, cue, gfx.theme, runtime);
+                return;
+            }
+
+            // Full refresh on same cue: animate out -> swap -> animate back in
+            if (isSameCue && updateMode === "full") {
+                const animOut = cue.animOut || tpl.defaultAnimOut || "fade";
+                if (animOut !== "none") {
+                    const wrap = entry.el.querySelector(".gfx-cue-wrap");
+                    if (wrap) wrap.className = `gfx-cue-wrap gfx-anim-out-${animOut}`;
+                    if (entry.outTimer) clearTimeout(entry.outTimer);
+                    entry.outTimer = setTimeout(() => {
+                        entry.outTimer = null;
+                        entry.el.innerHTML = renderCueHtml(cue, gfx.theme, runtime).html;
+                        entry.cueId = cue.id;
+                    }, 300);
+                    return;
+                }
+            }
+
+            // Fresh mount (or cut swap)
+            if (entry.outTimer) { clearTimeout(entry.outTimer); entry.outTimer = null; }
+            entry.el.innerHTML = renderCueHtml(cue, gfx.theme, runtime).html;
+            entry.cueId = cue.id;
+        }
+
+        function applyGfxPayload(gfx) {
+            if (!gfx || !Array.isArray(gfx.channels)) return;
+            latestGfx = gfx;
+            getActiveSlotsForOutput(gfx).forEach(slot => renderChannel(slot, gfx));
+        }
+
+        window.__applyGfxState = applyGfxPayload;
+
+        // 1. Local BroadcastChannel (zero-bridge, sub-frame)
+        if (typeof BroadcastChannel !== "undefined") {
+            const bc = new BroadcastChannel("atem_prog_gfx_v1");
+            bc.addEventListener("message", (ev) => {
+                if (ev.data?.type === "gfxState" && ev.data.gfx) applyGfxPayload(ev.data.gfx);
+            });
+        }
+
+        // 2. PostMessage harness support (for embedded/E2E testing)
+        window.addEventListener("message", (ev) => {
+            if (ev.data?.type === "gfxState" && ev.data.gfx) applyGfxPayload(ev.data.gfx);
+        });
+
+        // 3. Bridge WebSocket relay (LAN, OBS Browser Source, external display)
+        if (location.protocol === "http:" || location.protocol === "https:") {
+            let retryMs = 1000;
+            const connectWs = () => {
+                const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
+                const ws = new WebSocket(`${wsProto}//${location.host}`);
+                ws.addEventListener("open", () => { retryMs = 1000; });
+                ws.addEventListener("message", (ev) => {
+                    try {
+                        const msg = JSON.parse(ev.data);
+                        if (msg.type === "gfxState" && msg.gfx) applyGfxPayload(msg.gfx);
+                    } catch {}
+                });
+                ws.addEventListener("close", () => {
+                    setTimeout(connectWs, retryMs);
+                    retryMs = Math.min(8000, retryMs * 1.5);
+                });
+            };
+            connectWs();
+        }
+
+        // Smooth 250ms timer/clock interpolation on live output between 1Hz studio syncs
+        setInterval(() => {
+            if (!latestGfx || !Array.isArray(latestGfx.channels)) return;
+            const nowMs = Date.now();
+            getActiveSlotsForOutput(latestGfx).forEach(slot => {
+                if (slot.state !== "on" || !slot.onAirCueId) return;
+                const slotKey = `${slot.outputId || outFilter}:${slot.channelId || slot.id}`;
+                const entry = channelSlots.get(slotKey);
+                const cue = (latestGfx.cues || []).find(c => c.id === slot.onAirCueId);
+                if (!entry || !cue) return;
+                applyPartialUpdate(entry, cue, latestGfx.theme, {
+                    timer: latestGfx.timers?.[cue.id] || null,
+                    nowMs,
+                    dataFeedData: latestGfx.dataFeed?.data || latestGfx.dataFeed || {},
+                    customTemplates: latestGfx.customTemplates || []
+                });
+            });
+        }, 250);
+    </script>
+</body>
+</html>

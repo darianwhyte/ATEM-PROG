@@ -37,6 +37,7 @@ const AtemBridge = (() => {
     let discoveredDevices = [];
     let hardwareStills = [];
     let hardwareClips = [];
+    let oscTargets = [];
     let isDiscovering = false;
     let _applyingHardwareEcho = false;
     let _pendingDiscoverResolve = null;
@@ -162,6 +163,7 @@ const AtemBridge = (() => {
             discoveredDevices: [...discoveredDevices],
             hardwareStills: hardwareStills.map(s => ({ ...s })),
             hardwareClips: hardwareClips.map(c => ({ ...c })),
+            oscTargets: oscTargets.map(t => ({ ...t })),
             isDiscovering
         };
     }
@@ -254,9 +256,34 @@ const AtemBridge = (() => {
         } else if (msg.type === "state" && liveSyncEnabled) {
             applyHardwareSnapshot(msg.snapshot, { fullPull: false });
         } else if (msg.type === "remoteAction" && msg.action) {
-            handleIncomingRemoteAction(msg.action);
+            const res = handleIncomingRemoteAction(msg.action);
+            if (msg.reqId) {
+                send({
+                    cmd: "actionResult",
+                    reqId: msg.reqId,
+                    ok: !!res?.ok,
+                    action: res?.action || null,
+                    error: res?.error || null
+                });
+            }
         } else if (msg.type === "oscAction" && msg.address) {
-            handleIncomingOscAction(msg);
+            const res = handleIncomingOscAction(msg);
+            if (msg.reqId) {
+                send({
+                    cmd: "actionResult",
+                    reqId: msg.reqId,
+                    ok: !!res?.ok,
+                    action: res?.action || null,
+                    error: res?.error || null
+                });
+            }
+        } else if (msg.type === "oscTargets") {
+            oscTargets = Array.isArray(msg.targets) ? msg.targets : [];
+            emit();
+        } else if (msg.type === "gfxDataPush" && msg.data) {
+            if (typeof GfxEngine !== "undefined" && typeof GfxEngine.applyExternalData === "function") {
+                GfxEngine.applyExternalData(msg.data);
+            }
         } else if (msg.type === "stillImage") {
             handleIncomingStill(msg, syncInCtx);
         } else if (msg.type === "clipPreview") {
@@ -309,6 +336,7 @@ const AtemBridge = (() => {
 
             ws.addEventListener("open", () => {
                 bridgeOpen = true;
+                send({ cmd: "getOscTargets" });
                 emit();
                 finish(true);
             });
@@ -562,6 +590,34 @@ const AtemBridge = (() => {
         atemProduct = "";
         hardwareStills = [];
         hardwareClips = [];
+        oscTargets = [];
+    }
+
+    function addOscTarget({ host, port, label = "", includeTimers = false } = {}) {
+        if (!bridgeOpen) {
+            emit({ error: "Connect to the local bridge first." });
+            return false;
+        }
+        return send({
+            cmd: "addOscTarget",
+            target: {
+                host: String(host || "").trim(),
+                port: Number(port),
+                label: String(label || "").trim(),
+                includeTimers: !!includeTimers,
+                enabled: true
+            }
+        });
+    }
+
+    function removeOscTarget(id) {
+        if (!bridgeOpen || !id) return false;
+        return send({ cmd: "removeOscTarget", id: String(id) });
+    }
+
+    function syncOscFeedbackNow(targetId = null) {
+        if (!bridgeOpen) return false;
+        return send({ cmd: "syncOscFeedbackNow", targetId: targetId || null });
     }
 
     return {
@@ -589,11 +645,23 @@ const AtemBridge = (() => {
         buildStudioSummary,
         handleIncomingRemoteAction,
         handleIncomingOscAction,
+        addOscTarget,
+        removeOscTarget,
+        syncOscFeedbackNow,
         publishStudioStateNow: schedulePublishStudioState,
+        publishGfxState(gfx) {
+            if (!bridgeOpen || !gfx) return false;
+            return send({ cmd: "publishGfxState", gfx });
+        },
+        uploadStillRgba(slot, name, rgbaBase64) {
+            if (!atemConnected || !rgbaBase64) return false;
+            return send({ cmd: "uploadStill", slot: Number(slot) || 0, name: String(name || "GFX").slice(0, 48), description: "", rgbaBase64 });
+        },
         getStatus,
         subscribe,
         _attachMockTransport,
-        _detachMockTransport
+        _detachMockTransport,
+        _handleMockMessage: handleSocketMessage
     };
 })();
 

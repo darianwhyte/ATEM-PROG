@@ -479,6 +479,7 @@ const ViewSwitcher = (() => {
             ...(hasSS ? { ssPresets: "SuperSource Layouts", ssBoxes: "SuperSource Boxes" } : {}),
             aux: "Aux Outputs",
             macros: "Macro Pads",
+            gfx: "Broadcast GFX",
             sources: "Quick Sources",
             ...(hasSR ? { streamRec: "Stream & Record" } : {})
         };
@@ -493,6 +494,7 @@ const ViewSwitcher = (() => {
             ...(hasSS ? { ssPresets: "SuperSource Layouts", ssBoxes: "SuperSource Boxes" } : {}),
             aux: "Aux Outputs",
             macros: "Macro Pads",
+            gfx: "Broadcast GFX",
             sources: "Quick Sources",
             ...(hasSR ? { streamRec: "Stream & Record" } : {})
         };
@@ -1219,6 +1221,41 @@ const ViewSwitcher = (() => {
         container.querySelectorAll("[data-sw-mp-loop]").forEach(btn => btn.addEventListener("click", () => {
             AtemActions.dispatch({ type: "mediaPlayer.transport", mediaId: Number(btn.dataset.swMpLoop), action: "loop" });
             render(container);
+        }));
+
+        // Broadcast GFX panel
+        container.querySelectorAll("[data-sw-open-gfx]").forEach(btn => btn.addEventListener("click", () => AppUI.navigate("gfx")));
+        container.querySelectorAll("[data-sw-gfx-outfilter]").forEach(sel => {
+            sel.addEventListener("change", (e) => {
+                const blkKey = sel.dataset.swGfxOutfilter;
+                activeLayout.panelState ??= {};
+                activeLayout.panelState[blkKey] = { ...(activeLayout.panelState[blkKey] || {}), gfxOutput: e.target.value };
+                saveActiveLayout();
+                render(container);
+            });
+        });
+        container.querySelectorAll("[data-sw-gfx-outall]").forEach(btn => btn.addEventListener("click", () => AtemActions.dispatch({ type: "gfx.outAll" })));
+        container.querySelectorAll("[data-sw-gfx-take]").forEach(btn => btn.addEventListener("click", () => AtemActions.dispatch({ type: "gfx.take", cueId: btn.dataset.swGfxTake })));
+        container.querySelectorAll("[data-sw-gfx-cueout]").forEach(btn => btn.addEventListener("click", () => {
+            const [outputId, channelId] = btn.dataset.swGfxCueout.split(":");
+            AtemActions.dispatch({ type: "gfx.out", outputId, channelId });
+        }));
+        container.querySelectorAll("[data-sw-gfx-step]").forEach(btn => btn.addEventListener("click", () => {
+            const [cueId, delta] = btn.dataset.swGfxStep.split(":");
+            AtemActions.dispatch({ type: "gfx.stepItem", cueId, delta: Number(delta) || 1 });
+        }));
+        container.querySelectorAll("[data-sw-gfx-ttoggle]").forEach(btn => btn.addEventListener("click", () => {
+            const isRunning = btn.dataset.running === "1";
+            AtemActions.dispatch({ type: isRunning ? "gfx.timerPause" : "gfx.timerStart", cueId: btn.dataset.swGfxTtoggle });
+        }));
+        container.querySelectorAll("[data-sw-gfx-treset]").forEach(btn => btn.addEventListener("click", () => AtemActions.dispatch({ type: "gfx.timerReset", cueId: btn.dataset.swGfxTreset })));
+        container.querySelectorAll("[data-sw-gfx-tadj]").forEach(btn => btn.addEventListener("click", () => {
+            const [cueId, sec] = btn.dataset.swGfxTadj.split(":");
+            AtemActions.dispatch({ type: "gfx.timerAdjust", cueId, deltaSec: Number(sec) || 60 });
+        }));
+        container.querySelectorAll("[data-sw-gfx-tmsg]").forEach(btn => btn.addEventListener("click", () => {
+            const isVis = btn.dataset.vis === "1";
+            AtemActions.dispatch({ type: "gfx.timerMessage", cueId: btn.dataset.swGfxTmsg, visible: !isVis });
         }));
 
         renderCanvases();

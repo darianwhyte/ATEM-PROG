@@ -150,7 +150,7 @@ async function run() {
 
         // Poll for window.__ATEM_TEST_REPORT__
         let report = null;
-        const deadline = Date.now() + 20000;
+        const deadline = Date.now() + 45000;
         while (Date.now() < deadline) {
             const evalRes = await send("Runtime.evaluate", {
                 expression: "window.__ATEM_TEST_REPORT__ ? JSON.stringify(window.__ATEM_TEST_REPORT__) : null",

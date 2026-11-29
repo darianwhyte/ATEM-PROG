@@ -64,13 +64,30 @@ const ViewMacros = (() => {
         const esc = AppUI.esc;
         const val = String(op[key] ?? "");
 
-        if (key === "enabled" || key === "invert" || key === "premultiplied" || key === "tie") {
+        if (key === "enabled" || key === "invert" || key === "premultiplied" || key === "tie" || key === "visible" || key === "replace" || key === "flash") {
             return `
                 <select data-step-param="${esc(key)}">
                     <option value="True" ${val === "True" ? "selected" : ""}>True</option>
                     <option value="False" ${val === "False" ? "selected" : ""}>False</option>
                 </select>
             `;
+        }
+        if (key === "cueId") {
+            const cues = Array.isArray(state?.gfx?.cues) ? state.gfx.cues : [];
+            const hasVal = !val || cues.some(c => c.id === val);
+            return `<select data-step-param="cueId">${!hasVal ? `<option value="${esc(val)}" selected>${esc(val)}</option>` : ""}${cues.map(c => `<option value="${esc(c.id)}" ${val === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>`;
+        }
+        if (key === "outputId") {
+            const outs = Array.isArray(state?.gfx?.outputs) ? state.gfx.outputs : [{ id: "program", name: "Program GFX" }];
+            return `<select data-step-param="outputId">${outs.map(o => `<option value="${esc(o.id)}" ${val === o.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>`;
+        }
+        if (key === "channelId") {
+            const chs = Array.isArray(state?.gfx?.channels) ? state.gfx.channels : [{ id: "main", name: "Main / L3" }, { id: "bug", name: "Corner Bug" }, { id: "ticker", name: "Ticker / Bar" }];
+            return `<select data-step-param="channelId">${chs.map(c => `<option value="${esc(c.id)}" ${val === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>`;
+        }
+        if (key === "command" && op.id === "GfxTimerControl") {
+            const cmds = [["start", "Start"], ["pause", "Pause"], ["reset", "Reset"], ["adjust", "Adjust (+/- sec)"]];
+            return `<select data-step-param="command">${cmds.map(([v, l]) => `<option value="${v}" ${val === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
         }
         if (key === "style") {
             const opts = ["Mix", "Dip", "Wipe", "DVE"];
@@ -112,7 +129,7 @@ const ViewMacros = (() => {
             const safeHex = /^#[0-9a-fA-F]{6}$/.test(val) ? val : "#ffffff";
             return `<input type="color" data-step-param="${esc(key)}" value="${esc(safeHex)}" style="width:100%; height:30px;">`;
         }
-        if (["frames", "rate", "mixEffectBlockIndex", "upstreamKeyerIndex", "superSourceIndex", "boxIndex", "downstreamKeyerIndex", "auxiliaryIndex", "clip", "gain", "width", "top", "bottom", "left", "right", "sampleHue", "sampleSaturation", "softness", "xPosition", "yPosition"].includes(key)) {
+        if (["frames", "rate", "mixEffectBlockIndex", "upstreamKeyerIndex", "superSourceIndex", "boxIndex", "downstreamKeyerIndex", "auxiliaryIndex", "clip", "gain", "width", "top", "bottom", "left", "right", "sampleHue", "sampleSaturation", "softness", "xPosition", "yPosition", "delta", "deltaSec"].includes(key)) {
             return `<input type="number" data-step-param="${esc(key)}" value="${esc(val)}">`;
         }
         if (["positionX", "positionY", "size", "sizeX", "sizeY"].includes(key)) {

@@ -561,16 +561,41 @@ function render(container) {
     wireInspectorControls(container, liveWs, composeCtx);
     wireCanvasDrag(container, liveWs, composeCtx);
     renderCanvas();
+    if (typeof enhanceRangeInputs === "function") enhanceRangeInputs(container);
     const insp = container.querySelector(".inspector-body");
     if (insp && savedInspTop > 0) insp.scrollTop = savedInspTop;
     const tray = container.querySelector(".ss-preset-tray");
     if (tray && savedTrayLeft > 0) tray.scrollLeft = savedTrayLeft;
 }
 
+function nudgeSelectedLayer(dx = 0, dy = 0) {
+    const liveWs = getActiveComposeWs();
+    if (!liveWs) return false;
+    const ws = getEditWs(liveWs);
+    const layer = getCurrentLayerObj(ws);
+    if (!layer) return false;
+    const isSS = liveWs.type === "superSource";
+    if (!isSS && selectedTarget.kind !== "usk") return false;
+    if (!isSS && layer.keyType !== "dve" && !layer.flyingKey) return false;
+
+    const nextX = Math.max(-16, Math.min(16, Number((Number(layer.x || 0) + dx).toFixed(2))));
+    const nextY = Math.max(-9, Math.min(9, Number((Number(layer.y || 0) + dy).toFixed(2))));
+    if (isStageMode()) {
+        layer.x = nextX;
+        layer.y = nextY;
+    } else {
+        SwitcherEngine.setLayerPosition(liveWs, selectedTarget.index, nextX, nextY, isSS ? "box" : "usk");
+    }
+    syncLiveStageOverlays();
+    renderCanvas();
+    return true;
+}
+
 const ViewCompose = {
     render,
     renderCanvas,
     syncLiveStageOverlays,
+    nudgeSelectedLayer,
     focusDSK,
     resetSelection,
     getEditMode: () => composeEditMode,

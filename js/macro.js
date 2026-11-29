@@ -369,6 +369,38 @@ const MacroEngine = (() => {
                 if (dsk) getActiveDSKSettings(dsk).invert = (op.invert === "True");
                 break;
 
+            // Broadcast GFX Studio (Skipped during Sandbox debugging)
+            case "GfxTake":
+            case "GfxOut":
+            case "GfxOutAll":
+            case "GfxStepItem":
+            case "GfxTimerControl":
+            case "GfxTimerMessage": {
+                if (typeof MacroPlayer !== "undefined" && MacroPlayer.isSandboxExecuting) break;
+                const eng = typeof GfxEngine !== "undefined"
+                    ? GfxEngine
+                    : (typeof globalThis !== "undefined" ? globalThis.GfxEngine : null);
+                if (!eng) break;
+                if (op.id === "GfxTake" && op.cueId) eng.takeCue?.(op.cueId);
+                else if (op.id === "GfxOut") eng.outSlot?.(op.outputId || "program", op.channelId || "main");
+                else if (op.id === "GfxOutAll") eng.outAll?.();
+                else if (op.id === "GfxStepItem" && op.cueId) eng.stepCueItem?.(op.cueId, parseInteger(op.delta, 1));
+                else if (op.id === "GfxTimerControl" && op.cueId) {
+                    const cmd = String(op.command || "start").toLowerCase();
+                    if (cmd === "start") eng.timerStart?.(op.cueId);
+                    else if (cmd === "pause") eng.timerPause?.(op.cueId);
+                    else if (cmd === "reset") eng.timerReset?.(op.cueId);
+                    else if (cmd === "adjust") eng.timerAdjustSec?.(op.cueId, parseInteger(op.deltaSec, 60));
+                } else if (op.id === "GfxTimerMessage" && op.cueId) {
+                    eng.setTimerMessageLive?.(op.cueId, op.visible !== "False", {
+                        message: op.message,
+                        replace: op.replace === "True",
+                        flash: op.flash === "True"
+                    });
+                }
+                break;
+            }
+
         }
     }
 
@@ -492,6 +524,7 @@ const MacroEngine = (() => {
         const buses = new Set();
         macro.ops.forEach(op => {
             if (op._muted) return;
+            if (typeof op.id === "string" && op.id.startsWith("Gfx")) buses.add("GFX");
             if (op.superSourceIndex !== undefined) buses.add(`SS ${parseInteger(op.superSourceIndex, 0) + 1}`);
             else if (op.mixEffectBlockIndex !== undefined) buses.add(`M/E ${parseInteger(op.mixEffectBlockIndex, 0) + 1}`);
             if (op.downstreamKeyerIndex !== undefined) buses.add(`DSK ${parseInteger(op.downstreamKeyerIndex, 0) + 1}`);
@@ -741,6 +774,29 @@ const MacroEngine = (() => {
                 (pr) => ({ id: "AuxiliaryInput", auxiliaryIndex: String(pr.auxIndex ?? 0), source: mapSourceToAtemString(pr.source || "me1") }));
         }
 
+        // --- Broadcast GFX Studio ---
+        const firstCueId = (state?.gfx?.cues || [])[0]?.id || "cue_l3_1";
+        const firstTimerCueId = (state?.gfx?.cues || []).find(c => state?.gfx?.timers?.[c.id])?.id || "cue_timer_1";
+        add("gfxTake", "Broadcast GFX (Studio)", "GFX Take Cue On Air", "gfx take graphic overlay lower third bug", "live",
+            (pr) => ({ id: "GfxTake", cueId: pr.cueId || firstCueId }));
+        add("gfxOut", "Broadcast GFX (Studio)", "GFX Clear Output Layer", "gfx out clear layer off air", "live",
+            (pr) => ({ id: "GfxOut", outputId: pr.outputId || "program", channelId: pr.channelId || "main" }));
+        add("gfxOutAll", "Broadcast GFX (Studio)", "GFX Out All Layers", "gfx out all clear panic", "live",
+            () => ({ id: "GfxOutAll" }));
+        add("gfxStepItem", "Broadcast GFX (Studio)", "GFX Step List Item (Next / Prev)", "gfx step list speaker item next prev", "live",
+            (pr) => ({ id: "GfxStepItem", cueId: pr.cueId || firstCueId, delta: String(pr.delta ?? 1) }));
+        add("gfxTimerControl", "Broadcast GFX (Studio)", "GFX Timer Control (Start/Pause/Reset/+Time)", "gfx timer start pause reset adjust clock", "live",
+            (pr) => ({ id: "GfxTimerControl", cueId: pr.cueId || firstTimerCueId, command: pr.command || "start", deltaSec: String(pr.deltaSec ?? 60) }));
+        add("gfxTimerMessage", "Broadcast GFX (Studio)", "GFX Timer Speaker Message", "gfx timer message flash push hide speaker", "live",
+            (pr) => ({
+                id: "GfxTimerMessage",
+                cueId: pr.cueId || firstTimerCueId,
+                visible: pr.visible === false ? "False" : "True",
+                message: pr.message || "Wrap up soon",
+                replace: pr.replace ? "True" : "False",
+                flash: pr.flash ? "True" : "False"
+            }));
+
         // --- Timing ---
         add("pause", "Timing", "Pause / Sleep (Frames)", "pause sleep wait delay frames", "preview",
             (pr) => ({ id: "MacroSleep", frames: String(Math.max(1, parseInteger(pr.frames, 12))) }));
@@ -870,6 +926,24 @@ const MacroEngine = (() => {
             case "FadeToBlackAuto": return `${me} Fade To Black`;
             case "FadeToBlackRate": return `${me} FTB Rate -> ${op.rate}f`;
             case "UpstreamKeyerFlyRunToKeyFrame": return `${prefix} ${usk} Fly -> Key ${op.keyFrame || "A"}`;
+            case "GfxTake": {
+                const cName = (state?.gfx?.cues || []).find(c => c.id === op.cueId)?.name || op.cueId;
+                return `GFX Take -> ${cName}`;
+            }
+            case "GfxOut": return `GFX Out -> ${op.outputId || "program"}:${op.channelId || "main"}`;
+            case "GfxOutAll": return `GFX Out All`;
+            case "GfxStepItem": {
+                const cName = (state?.gfx?.cues || []).find(c => c.id === op.cueId)?.name || op.cueId;
+                return `GFX Step (${op.delta || "1"}) -> ${cName}`;
+            }
+            case "GfxTimerControl": {
+                const cName = (state?.gfx?.cues || []).find(c => c.id === op.cueId)?.name || op.cueId;
+                return `GFX Timer ${op.command || "start"} -> ${cName}`;
+            }
+            case "GfxTimerMessage": {
+                const cName = (state?.gfx?.cues || []).find(c => c.id === op.cueId)?.name || op.cueId;
+                return `GFX Message (${op.visible === "False" ? "Hide" : "Push"}) -> ${cName}`;
+            }
 
             default: return `${op.id}`;
         }
@@ -912,6 +986,7 @@ const MacroEngine = (() => {
                 xml += `\n        <Macro index="${index}" name="${escapeXml(macro.name)}" description="${escapeXml(macro.description)}">`;
                 macro.ops.forEach(op => {
                     if (op._muted) return;
+                    if (typeof op.id === "string" && op.id.startsWith("Gfx")) return; // Studio-only GFX ops are excluded from Blackmagic XML
                     const translated = typeof AtemXml !== "undefined" ? AtemXml.internalOpToAtemOp(op) : op;
                     const opList = Array.isArray(translated) ? translated : [translated];
                     opList.forEach(exportedOp => {

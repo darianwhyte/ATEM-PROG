@@ -101,6 +101,179 @@ function createDefaultRecordingState() {
     };
 }
 
+function createDefaultGfxState() {
+    return {
+        theme: {
+            primary: "#0ea5e9",
+            accent: "#f59e0b",
+            surface: "#0b1220",
+            text: "#f8fafc",
+            mutedText: "#cbd5e1",
+            fontFamily: "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+            radius: 10,
+            safeMarginPct: 5,
+            logoMediaId: null,
+            logoDataUrl: ""
+        },
+        output: {
+            mode: "webpage",           // "atemMp" (ATEM MP Static) | "webpage" (Webpage Dynamic)
+            assignedMPs: [0],          // 0-based Media Player indices assigned to ATEM MP tasks
+            mediaPlayerIndex: 0,       // Active MP index (0-based)
+            swapStrategy: "fadeSwap",  // "fadeSwap" (1-MP Fade Off -> Swap -> Fade On) | "pingPong" (2+ MP) | "cut"
+            fadeOutDurationMs: 1000,   // Default 1.0s fade out before swap on 1-MP
+            swapHoldMs: 120,
+            pingPongSlots: [18, 19],   // Scratch Media Pool slots (clamped to profile maxStills)
+            activeScratchToggle: 0,
+            autoDskIndex: 0,           // DSK 1 (0-based; -1 = manual DSK control)
+            autoDskMode: "auto",       // "auto" | "cut" | "none"
+            liveBgMode: "transparent", // Default background for quick popouts
+            autoPushHardware: true
+        },
+        outputs: [
+            {
+                id: "program",
+                name: "Program GFX",
+                bgMode: "transparent",   // "transparent" | "chromaGreen" | "chromaMagenta" | "lumaBlack" | "keyMatte"
+                fillInput: "",           // e.g. "input7" — ATEM input where this webpage is fed
+                keyInput: "",            // optional e.g. "input8" — linear key matte input
+                autoKeyTarget: "none"    // "none" | "dsk:0".."dsk:3" | "me0:usk:0".."me0:usk:3" | "aux:1"..
+            },
+            {
+                id: "foldback",
+                name: "Stage Foldback",
+                bgMode: "lumaBlack",
+                fillInput: "",
+                keyInput: "",
+                autoKeyTarget: "none"
+            }
+        ],
+        channels: [
+            { id: "main",   name: "Main / L3",    onAirCueId: null, previewCueId: null, state: "off", revision: 0 },
+            { id: "bug",    name: "Corner Bug",   onAirCueId: null, previewCueId: null, state: "off", revision: 0 },
+            { id: "ticker", name: "Ticker / Bar", onAirCueId: null, previewCueId: null, state: "off", revision: 0 }
+        ],
+        liveSlots: {},                 // { "<outputId>:<channelId>": { outputId, channelId, onAirCueId, previewCueId, state, revision } }
+        cues: [
+            {
+                id: "cue_l3_1",
+                name: "Speakers Lower Third",
+                templateId: "lower-third-clean",
+                outputId: "program",
+                channelId: "main",
+                updateMode: "full",
+                animIn: "slide-left",
+                animOut: "slide-left",
+                autoOutSec: 0,
+                cycleSec: 0,
+                fields: { title: "Alex Rivera", subtitle: "Keynote Speaker · Opening Session", position: "bottom-left" },
+                fieldBindings: {},
+                overrides: {},
+                items: [
+                    { title: "Alex Rivera", subtitle: "Keynote Speaker · Opening Session" },
+                    { title: "Jordan Patel", subtitle: "Head of Live Production" }
+                ],
+                activeItemIndex: 0,
+                bakedSlotId: null
+            },
+            {
+                id: "cue_agenda_1",
+                name: "Upcoming Session Overlay",
+                templateId: "agenda-overlay",
+                outputId: "program",
+                channelId: "main",
+                updateMode: "partial",
+                animIn: "fade",
+                animOut: "fade",
+                autoOutSec: 0,
+                cycleSec: 8,
+                fields: {
+                    header: "UP NEXT",
+                    position: "center",
+                    backdropOpacity: 30,
+                    cardOpacity: 88,
+                    time: "10:00 AM",
+                    title: "Opening Keynote",
+                    speaker: "Alex Rivera",
+                    blurb: "Live studio architecture & broadcast automation."
+                },
+                fieldBindings: {},
+                overrides: {},
+                items: [
+                    { time: "10:00 AM", title: "Opening Keynote", speaker: "Alex Rivera", blurb: "Live studio architecture & broadcast automation." },
+                    { time: "10:45 AM", title: "Audience Q&A Panel", speaker: "All Speakers", blurb: "Submit your questions live using #ATEMPROG." }
+                ],
+                activeItemIndex: 0,
+                bakedSlotId: null
+            },
+            {
+                id: "cue_bug_1",
+                name: "Show Bug",
+                templateId: "corner-bug",
+                outputId: "program",
+                channelId: "bug",
+                updateMode: "partial",
+                animIn: "fade",
+                animOut: "fade",
+                autoOutSec: 0,
+                cycleSec: 0,
+                fields: { label: "ATEM-PROG", badgeText: "LIVE", showBadge: true, showClock: false, position: "top-right" },
+                fieldBindings: {},
+                overrides: {},
+                items: [],
+                activeItemIndex: 0,
+                bakedSlotId: null
+            },
+            {
+                id: "cue_timer_1",
+                name: "Speaker Foldback Timer",
+                templateId: "countdown-timer",
+                outputId: "foldback",
+                channelId: "main",
+                updateMode: "partial",
+                animIn: "fade",
+                animOut: "fade",
+                autoOutSec: 0,
+                cycleSec: 0,
+                fields: { label: "SPEAKER TIME", layout: "card", showProgress: true, durationSec: 900 },
+                fieldBindings: {},
+                overrides: {},
+                items: [
+                    { label: "KEYNOTE", duration: "00:30:00" },
+                    { label: "PANEL Q&A", duration: "00:10:00" },
+                    { label: "BREAK", duration: "00:15:00" }
+                ],
+                activeItemIndex: 0,
+                bakedSlotId: null
+            }
+        ],
+        customTemplates: [],
+        timers: {
+            cue_agenda_1: {
+                mode: "countdown", durationSec: 300, remainingSec: 300, startTime: "", endTime: "",
+                trackWallClock: false, allowOvertime: true, warnSec: 120, dangerSec: 30,
+                use24h: false, showSeconds: true,
+                message: "", liveMessage: "", messageVisible: false, messageReplace: false, messageFlash: false,
+                running: false, startedAt: null
+            },
+            cue_timer_1: {
+                mode: "countdown", durationSec: 900, remainingSec: 900, startTime: "", endTime: "",
+                trackWallClock: false, allowOvertime: true, warnSec: 120, dangerSec: 30,
+                use24h: false, showSeconds: true,
+                message: "", liveMessage: "", messageVisible: false, messageReplace: false, messageFlash: false,
+                running: false, startedAt: null
+            }
+        },
+        dataFeed: {
+            url: "",
+            pollMs: 3000,
+            enabled: false,
+            data: {},
+            lastUpdated: 0,
+            lastError: ""
+        }
+    };
+}
+
 let state = {
     projectName: "Untitled Show",
     sources: [],
@@ -121,6 +294,7 @@ let state = {
     busFollowRules: [],
     customSSPresets: [],
     customBusPages: [],
+    gfx: createDefaultGfxState(),
     streaming: createDefaultStreamingState(),
     recording: createDefaultRecordingState(),
     resources: {

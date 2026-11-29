@@ -100,7 +100,7 @@ const AppUI = (() => {
     }
 
     function navigate(viewName) {
-        const allowed = new Set(["start", "switcher", "compose", "routing", "macros", "media"]);
+        const allowed = new Set(["start", "switcher", "compose", "gfx", "routing", "macros", "media"]);
         if (!allowed.has(viewName)) return;
         activeView = viewName;
         renderShell();
@@ -139,6 +139,7 @@ const AppUI = (() => {
         const tabs = [
             { id: "switcher", label: "Switcher" },
             { id: "compose", label: "Compose" },
+            { id: "gfx", label: "GFX" },
             { id: "routing", label: "Routing" },
             { id: "macros", label: "Macros" },
             { id: "media", label: "Media" }
@@ -299,7 +300,7 @@ const AppUI = (() => {
     function snapshotScrollState(root) {
         const saved = [];
         if (!root?.querySelectorAll) return saved;
-        const els = root.querySelectorAll(".switcher-main, .sw-block-body, .pane-body, .inspector-body, .busmap-table-wrap, .start-page, .drawer-scroll, .ss-preset-tray");
+        const els = root.querySelectorAll(".switcher-main, .sw-block-body, .pane-body, .inspector-body, .busmap-table-wrap, .start-page, .drawer-scroll, .ss-preset-tray, .gfx-rundown-list, .gfx-inspector-body, .gfx-stage-col");
         els.forEach((el, idx) => {
             if (el.scrollTop > 0 || el.scrollLeft > 0) {
                 const blockId = el.closest?.("[data-block-id]")?.dataset?.blockId || null;
@@ -311,7 +312,7 @@ const AppUI = (() => {
 
     function restoreScrollState(root, saved) {
         if (!root?.querySelectorAll || !saved?.length) return;
-        const els = root.querySelectorAll(".switcher-main, .sw-block-body, .pane-body, .inspector-body, .busmap-table-wrap, .start-page, .drawer-scroll, .ss-preset-tray");
+        const els = root.querySelectorAll(".switcher-main, .sw-block-body, .pane-body, .inspector-body, .busmap-table-wrap, .start-page, .drawer-scroll, .ss-preset-tray, .gfx-rundown-list, .gfx-inspector-body, .gfx-stage-col");
         saved.forEach(item => {
             let target = null;
             if (item.blockId && item.cls.includes("sw-block-body")) {
@@ -344,6 +345,8 @@ const AppUI = (() => {
             ViewSwitcher.render(vp);
         } else if (activeView === "compose") {
             ViewCompose.render(vp);
+        } else if (activeView === "gfx" && typeof ViewGfx !== "undefined") {
+            ViewGfx.render(vp);
         } else if (activeView === "routing") {
             ViewRouting.render(vp);
         } else if (activeView === "macros") {
@@ -352,15 +355,25 @@ const AppUI = (() => {
             ViewMedia.render(vp);
         }
 
+        if (typeof enhanceRangeInputs === "function") enhanceRangeInputs(vp);
         if (preserveScroll) restoreScrollState(vp, savedScroll);
     }
 
     function renderLiveTick() {
         if (activeView === "switcher" && typeof ViewSwitcher !== "undefined") {
             ViewSwitcher.renderCanvases();
+            const gfxEng = typeof GfxEngine !== "undefined" ? GfxEngine : (typeof globalThis !== "undefined" ? globalThis.GfxEngine : null);
+            if (gfxEng) {
+                document.querySelectorAll("[data-sw-gfx-timer]").forEach(el => {
+                    const cue = gfxEng.getCue?.(el.dataset.swGfxTimer);
+                    if (cue) el.textContent = gfxEng.resolveCueFields(cue)._timerDisplay || "";
+                });
+            }
         } else if (activeView === "compose" && typeof ViewCompose !== "undefined") {
             ViewCompose.renderCanvas();
             if (typeof ViewCompose.syncLiveStageOverlays === "function") ViewCompose.syncLiveStageOverlays();
+        } else if (activeView === "gfx" && typeof ViewGfx !== "undefined") {
+            ViewGfx.renderLiveTick();
         } else if (activeView === "routing" && typeof ViewRouting !== "undefined") {
             ViewRouting.renderPreviewCanvas();
         }
@@ -402,13 +415,23 @@ const AppUI = (() => {
         const el = document.activeElement;
         if (!el) return false;
         const tag = el.tagName;
-        return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+        if (tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable) return true;
+        if (tag === "INPUT") {
+            const nonTextTypes = new Set(["range", "checkbox", "radio", "button", "submit", "reset", "color", "file"]);
+            return !nonTextTypes.has((el.type || "text").toLowerCase());
+        }
+        return false;
     }
 
     function isInteractiveSliderFocused() {
         const el = document.activeElement;
         return !!(el && el.tagName === "INPUT" && (el.type === "range" || el.type === "color"));
     }
+
+    const STRUCTURAL_REBUILD_REASONS = new Set([
+        "profile", "historyRestore", "storageRestore", "templateApplied",
+        "fullPull", "macroRecorded", "assetsLoaded", "projectReset"
+    ]);
 
     const FAST_TICK_REASONS = new Set([
         "transitionAutoFrame", "transitionAutoStart", "dskAutoFrame", "dskAutoStart",
@@ -418,7 +441,7 @@ const AppUI = (() => {
         "chromaColor", "chromaCorrection", "chromaSpill",
         "patternSize", "patternSoftness", "borderWidth", "borderColor",
         "superSourceArt", "dskClip", "dskGain", "dskMask", "generatorColor",
-        "streamTick", "recordTick"
+        "streamTick", "recordTick", "gfxTransform"
     ]);
 
     function refresh(reason = "state") {
@@ -434,8 +457,8 @@ const AppUI = (() => {
             _renderQueued = false;
             renderHeader();
 
-            // Avoid blowing away an actively typed text field
-            if (isTextFocused() && (reason === "inputMeta" || reason === "outputMeta" || reason === "macroEdit")) {
+            // Preserve focus & cursor while typing in any input/textarea unless structural reload
+            if (isTextFocused() && !STRUCTURAL_REBUILD_REASONS.has(reason)) {
                 renderLiveTick();
                 return;
             }
@@ -450,12 +473,47 @@ const AppUI = (() => {
     }
 
     function bindGlobalShortcuts() {
+        // Prevent stray focus or non-input text selections from blocking keyboard/arrow nudges
+        document.addEventListener("pointerdown", (e) => {
+            const target = e.target;
+            if (!target?.closest?.('input, textarea, select, [contenteditable="true"], .selectable-text, code, pre')) {
+                const ae = document.activeElement;
+                if (ae && ae !== document.body && typeof ae.blur === "function") {
+                    if (["INPUT", "TEXTAREA", "SELECT", "BUTTON"].includes(ae.tagName)) {
+                        ae.blur();
+                    }
+                }
+                try {
+                    const sel = window.getSelection?.();
+                    if (sel && !sel.isCollapsed) sel.removeAllRanges();
+                } catch {}
+            }
+        });
+
         document.addEventListener("keydown", (e) => {
             const typing = isTextFocused();
 
             // Note: Undo / Redo (Ctrl/Cmd+Z, Ctrl/Cmd+Y) is bound once in HistoryManager.init()
 
             if (typing) return;
+
+            // Arrow-key bumping for selected Compose layer (Shift = 1.0, default = 0.1, Alt = 0.02)
+            if (activeView === "compose" && !e.ctrlKey && !e.metaKey && typeof ViewCompose !== "undefined" && typeof ViewCompose.nudgeSelectedLayer === "function") {
+                const step = e.shiftKey ? 1.0 : (e.altKey ? 0.02 : 0.1);
+                if (e.key === "ArrowLeft")  { e.preventDefault(); ViewCompose.nudgeSelectedLayer(-step, 0); return; }
+                if (e.key === "ArrowRight") { e.preventDefault(); ViewCompose.nudgeSelectedLayer(step, 0); return; }
+                if (e.key === "ArrowUp")    { e.preventDefault(); ViewCompose.nudgeSelectedLayer(0, step); return; }
+                if (e.key === "ArrowDown")  { e.preventDefault(); ViewCompose.nudgeSelectedLayer(0, -step); return; }
+            }
+
+            // Arrow-key bumping for active GFX cue transform (Shift = 2%, default = 0.5%, Alt = 0.1%)
+            if (activeView === "gfx" && !e.ctrlKey && !e.metaKey && typeof ViewGfx !== "undefined" && typeof ViewGfx.nudgeSelectedCue === "function") {
+                const step = e.shiftKey ? 2.0 : (e.altKey ? 0.1 : 0.5);
+                if (e.key === "ArrowLeft")  { e.preventDefault(); ViewGfx.nudgeSelectedCue(-step, 0); return; }
+                if (e.key === "ArrowRight") { e.preventDefault(); ViewGfx.nudgeSelectedCue(step, 0); return; }
+                if (e.key === "ArrowUp")    { e.preventDefault(); ViewGfx.nudgeSelectedCue(0, -step); return; }
+                if (e.key === "ArrowDown")  { e.preventDefault(); ViewGfx.nudgeSelectedCue(0, step); return; }
+            }
 
             // Escape closes any open modal/drawer or Tools menu
             if (e.key === "Escape") {
@@ -469,8 +527,8 @@ const AppUI = (() => {
                 return;
             }
 
-            // Function keys F1-F5 switch primary workspace pages
-            const fnMap = { F1: "switcher", F2: "compose", F3: "routing", F4: "macros", F5: "media" };
+            // Function keys F1-F6 switch primary workspace pages
+            const fnMap = { F1: "switcher", F2: "compose", F3: "gfx", F4: "routing", F5: "macros", F6: "media" };
             if (fnMap[e.key] && !e.ctrlKey && !e.metaKey && !e.altKey) {
                 e.preventDefault();
                 navigate(fnMap[e.key]);
@@ -684,6 +742,7 @@ const AppUI = (() => {
         updateRecordingPill,
         toast,
         esc,
+        enhanceRangeInputs: (root) => { if (typeof enhanceRangeInputs === "function") enhanceRangeInputs(root); },
         isProMode,
         setProMode,
         getSkipStart,

@@ -907,6 +907,30 @@ const AtemTestSuite = (() => {
                         const restoredPresets = JSON.parse(localStorage.getItem("atem_prog_switcher_saved_presets_v1"));
                         assertEqual(restoredPresets[0].name, "Dual M/E Desk", "Saved Switcher presets restored");
                     }
+                },
+                {
+                    name: "HistoryManager & Portable Show File preserve GFX cues, theme, data lists & output config",
+                    async fn() {
+                        resetFreshState("ATEM Mini Pro");
+                        if (typeof createDefaultGfxState === "function") state.gfx = createDefaultGfxState();
+                        HistoryManager.reset(true);
+                        state.gfx.theme.primary = "#10b981";
+                        state.gfx.output.fadeOutDurationMs = 1400;
+                        state.gfx.cues[0].items.push({ title: "Morgan Lee", subtitle: "Guest Host" });
+                        HistoryManager.checkpoint();
+
+                        const bundle = await StateStorage.exportShowFile({ includeMedia: false });
+                        assert(bundle.state && bundle.state.gfx, "Show export includes GFX state");
+
+                        HistoryManager.undo();
+                        assertEqual(state.gfx.theme.primary, "#0ea5e9", "Undo restored previous GFX theme color");
+
+                        resetFreshState("ATEM Mini Pro");
+                        await StateStorage.importShowFile(JSON.stringify(bundle));
+                        assertEqual(state.gfx.theme.primary, "#10b981", "Restored GFX theme primary color");
+                        assertEqual(state.gfx.output.fadeOutDurationMs, 1400, "Restored Path A fade duration");
+                        assertEqual(state.gfx.cues[0].items.length, 3, "Restored GFX cue Data List items");
+                    }
                 }
             ]
         }

@@ -6,12 +6,20 @@
 
 const assert = require("assert");
 const path = require("path");
+const dgram = require("dgram");
+const { EventEmitter } = require("events");
 const {
     buildCompactHardwareSnapshotFor,
     executeAtemCommand,
     parseOscPacket,
     parseOscMessages,
-    handleCompanionApiRequest
+    handleCompanionApiRequest,
+    createOscFeedbackSender,
+    encodeOscPacket,
+    buildFeedbackVariables,
+    buildOscFeedbackMap,
+    diffMaps,
+    findRemovedKeys
 } = require(path.join(__dirname, "..", "bridge", "server.js"));
 const { createBusMappingStore } = require(path.join(__dirname, "..", "bridge", "bus-mapping.js"));
 
@@ -530,9 +538,255 @@ async function runBridgeTests() {
         );
         assert.strictEqual(resBad.statusCode, 400, "Rejected invalid empty action payload with 400");
         assert.strictEqual(forwarded.length, 2, "Invalid call did not forward to studio clients");
+
+        // GFX Live JSON Data Feed endpoints
+        let gfxStore = {};
+        const gfxCtx = {
+            ...baseCtx,
+            getGfxData: () => gfxStore,
+            updateGfxData: (body, { replace = false } = {}) => {
+                gfxStore = replace ? { ...body } : { ...gfxStore, ...body };
+                forwarded.push({ type: "gfxDataPush", data: gfxStore });
+                return gfxStore;
+            }
+        };
+        const resGfxPost = createMockRes();
+        await handleCompanionApiRequest(
+            { url: "/api/gfx/data", method: "POST" },
+            resGfxPost,
+            { ...gfxCtx, readJsonBody: async () => ({ scoreA: 3, period: "2ND HALF" }) }
+        );
+        assert.strictEqual(resGfxPost.statusCode, 200);
+        assert.deepStrictEqual(gfxStore, { scoreA: 3, period: "2ND HALF" });
+        assert.deepStrictEqual(forwarded[2], { type: "gfxDataPush", data: { scoreA: 3, period: "2ND HALF" } });
+
+        const resGfxGet = createMockRes();
+        await handleCompanionApiRequest({ url: "/api/gfx/data", method: "GET" }, resGfxGet, gfxCtx);
+        assert.strictEqual(resGfxGet.statusCode, 200);
+        assert.strictEqual(JSON.parse(resGfxGet.body).data.scoreA, 3);
     }
 
-    console.log("  [PASS] Bridge server commands, scaling, SS batch coalescing & snapshot verified\n");
+    // -----------------------------------------------------------------
+    // TWO-WAY FEEDBACK ENGINE: OSC 1.0 ENCODER, VARIABLES, SSE, UDP & ACKS
+    // -----------------------------------------------------------------
+    {
+        // 1. OSC 1.0 Binary Encoder <-> Decoder round-trip
+        const pkt = encodeOscPacket("/atem/me/1/program", ["input2", 1, 0.5, true, false]);
+        const decoded = parseOscPacket(pkt);
+        assert.strictEqual(decoded.address, "/atem/me/1/program");
+        assert.strictEqual(decoded.args[0], "input2");
+        assert.strictEqual(decoded.args[1], 1);
+        assert(Math.abs(decoded.args[2] - 0.5) < 1e-5, "Float32 OSC arg round-tripped cleanly");
+        assert.strictEqual(decoded.args[3], true);
+        assert.strictEqual(decoded.args[4], false);
+
+        // 2. Feedback variables, OSC map & diff helper
+        const sampleStudio = {
+            projectName: "Two-Way Broadcast",
+            mixEffects: [{
+                index: 0,
+                program: "input1",
+                preview: "input2",
+                ftb: false,
+                transitionStyle: "Mix",
+                transitionRate: 25,
+                usks: [{ index: 0, enabled: true, source: "input3" }],
+                sources: [
+                    { id: "input1", shortName: "CAM1", name: "Camera 1" },
+                    { id: "input2", shortName: "CAM2", name: "Camera 2" },
+                    { id: "input3", shortName: "KEY", name: "Key Src" }
+                ]
+            }],
+            dsks: [{ id: 0, enabled: true, tie: false, source: "mediaPlayer1" }],
+            auxOutputs: [{ id: 1, label: "AUX 1", source: "me1Program", shortName: "ME1", sourceName: "ME 1 Program" }],
+            superSources: [{ index: 0, boxes: [{ index: 0, enabled: true, source: "input1" }] }],
+            streaming: { status: "streaming" },
+            recording: { status: "idle" },
+            gfx: {
+                mode: "webpage",
+                cues: [{
+                    id: "c1",
+                    onAir: true,
+                    timer: { display: "04:30", running: true, messageVisible: false }
+                }]
+            }
+        };
+        const atemStatus = { connected: true, ip: "192.168.1.240", product: "ATEM 2 M/E" };
+        const vars = buildFeedbackVariables(sampleStudio, atemStatus);
+        assert.strictEqual(vars.atem_connected, true);
+        assert.strictEqual(vars.me1_pgm, "input1");
+        assert.strictEqual(vars.me1_pgm_name, "CAM1");
+        assert.strictEqual(vars.me1_usk1_onair, true);
+        assert.strictEqual(vars.dsk1_onair, true);
+        assert.strictEqual(vars.aux1_src, "me1Program");
+        assert.strictEqual(vars.ss1_box1_enabled, true);
+        assert.strictEqual(vars.tally_input1, "pgm");
+        assert.strictEqual(vars.tally_input2, "pvw");
+        assert.strictEqual(vars.tally_input3, "off");
+        assert.strictEqual(vars.stream_onair, true);
+        assert.strictEqual(vars.rec_onair, false);
+        assert.strictEqual(vars.gfx_any_onair, true);
+        assert.strictEqual(vars.gfx_cue_c1_onair, true);
+        assert.strictEqual(vars.gfx_timer_c1_display, "04:30");
+
+        const oscNoTimers = buildOscFeedbackMap(sampleStudio, atemStatus, { includeTimers: false });
+        assert.deepStrictEqual(oscNoTimers["/atem/tally/input1"], [2]);
+        assert.deepStrictEqual(oscNoTimers["/atem/tally/input2"], [1]);
+        assert.strictEqual(oscNoTimers["/atem/gfx/timer/c1/display"], undefined, "Timer OSC omitted when includeTimers=false");
+
+        const mutatedVars = { ...vars, me1_pgm: "input2", tally_input1: "off", tally_input2: "pgm" };
+        const varDelta = diffMaps(vars, mutatedVars);
+        assert.deepStrictEqual(varDelta, { me1_pgm: "input2", tally_input1: "off", tally_input2: "pgm" });
+
+        const shrunkStudio = { ...sampleStudio, gfx: { mode: "webpage", cues: [] } };
+        const shrunkVars = buildFeedbackVariables(shrunkStudio, atemStatus);
+        const removedKeys = findRemovedKeys(vars, shrunkVars);
+        assert(removedKeys.includes("gfx_cue_c1_onair") && removedKeys.includes("gfx_timer_c1_display"), "findRemovedKeys detects deleted GFX variables for SSE diffs");
+
+        // 3. GET /api/variables & GET /api/events (SSE snapshot + cleanup)
+        const createRes = () => {
+            const chunks = [];
+            return {
+                statusCode: 0,
+                headers: {},
+                chunks,
+                body: "",
+                writeHead(code, h = {}) { this.statusCode = code; this.headers = h; },
+                write(chunk = "") { chunks.push(String(chunk)); },
+                end(chunk = "") { this.body += String(chunk); }
+            };
+        };
+        const sseClientsMock = new Set();
+        const sender = createOscFeedbackSender();
+        const apiCtx = {
+            getStudioState: () => sampleStudio,
+            getAtemStatus: () => atemStatus,
+            getFeedbackVariables: () => vars,
+            registerSseClient: (r) => { sseClientsMock.add(r); return () => sseClientsMock.delete(r); },
+            getOscTargets: () => sender.listTargets(),
+            addOscTarget: (cfg) => sender.addTarget(cfg),
+            removeOscTarget: (id) => sender.removeTarget(id),
+            isLocalOrLanRequest: () => true,
+            forwardToStudioClients: () => 1
+        };
+
+        const resOscDocCheck = createRes();
+        assert.strictEqual(await handleCompanionApiRequest({ url: "/api/osc", method: "GET" }, resOscDocCheck, apiCtx), true);
+        const oscDoc = JSON.parse(resOscDocCheck.body);
+        assert(oscDoc.oscExamples.includes("/atem/gfx/toggle [cueId]") && oscDoc.oscExamples.includes("/atem/gfx/timer/toggle [cueId]"), "GET /api/osc examples match implemented GFX OSC paths");
+
+        const resVars = createRes();
+        assert.strictEqual(await handleCompanionApiRequest({ url: "/api/variables", method: "GET" }, resVars, apiCtx), true);
+        assert.strictEqual(resVars.statusCode, 200);
+        const varsJson = JSON.parse(resVars.body);
+        assert.strictEqual(varsJson.ok, true);
+        assert.strictEqual(varsJson.variables.me1_pgm, "input1");
+        assert(varsJson.count > 10);
+
+        const sseReq = new EventEmitter();
+        sseReq.url = "/api/events";
+        sseReq.method = "GET";
+        const resSse = createRes();
+        assert.strictEqual(await handleCompanionApiRequest(sseReq, resSse, apiCtx), true);
+        assert.strictEqual(resSse.statusCode, 200);
+        assert(resSse.headers["Content-Type"].includes("text/event-stream"));
+        assert.strictEqual(sseClientsMock.size, 1);
+        assert(resSse.chunks[0].includes("event: snapshot"), "SSE sent immediate snapshot event");
+        sseReq.emit("close");
+        assert.strictEqual(sseClientsMock.size, 0, "SSE cleaned up on request close");
+
+        const sseForbidden = createRes();
+        await handleCompanionApiRequest({ url: "/api/events", method: "GET" }, sseForbidden, { ...apiCtx, isLocalOrLanRequest: () => false });
+        assert.strictEqual(sseForbidden.statusCode, 403);
+
+        // 4. Outbound OSC targets (/api/osc/targets) + real localhost UDP packet receipt
+        const recvSock = dgram.createSocket("udp4");
+        try {
+            await new Promise((resolve) => recvSock.bind(0, "127.0.0.1", resolve));
+            const recvPort = recvSock.address().port;
+
+            const resPostTarget = createRes();
+            await handleCompanionApiRequest(
+                { url: "/api/osc/targets", method: "POST" },
+                resPostTarget,
+                { ...apiCtx, readJsonBody: async () => ({ host: "127.0.0.1", port: recvPort, includeTimers: false }) }
+            );
+            assert.strictEqual(resPostTarget.statusCode, 200);
+            assert.strictEqual(JSON.parse(resPostTarget.body).targets.length, 1);
+
+            const pktPromise = new Promise((resolve, reject) => {
+                const t = setTimeout(() => reject(new Error("Timed out waiting for localhost UDP OSC feedback packet")), 1500);
+                recvSock.once("message", (buf) => {
+                    clearTimeout(t);
+                    resolve(parseOscPacket(buf));
+                });
+            });
+            const sentCount = sender.sendEntries({
+                "/atem/me/1/program": ["input4"],
+                "/atem/gfx/timer/c1/display": ["01:00"]
+            });
+            assert.strictEqual(sentCount, 1, "Filtered out timer packet because includeTimers=false");
+            const receivedOsc = await pktPromise;
+            assert.strictEqual(receivedOsc.address, "/atem/me/1/program");
+            assert.strictEqual(receivedOsc.args[0], "input4");
+
+            const resDelTarget = createRes();
+            await handleCompanionApiRequest(
+                { url: `/api/osc/targets?id=127.0.0.1:${recvPort}`, method: "DELETE" },
+                resDelTarget,
+                apiCtx
+            );
+            assert.strictEqual(resDelTarget.statusCode, 200);
+            assert.strictEqual(JSON.parse(resDelTarget.body).removed, true);
+            assert.strictEqual(sender.listTargets().length, 0);
+        } finally {
+            try { recvSock.close(); } catch {}
+            sender.close();
+        }
+
+        // 5. Correlated POST /api/action ack responses
+        const resAckOk = createRes();
+        await handleCompanionApiRequest(
+            { url: "/api/action", method: "POST" },
+            resAckOk,
+            {
+                ...apiCtx,
+                readJsonBody: async () => ({ type: "me.cut", me: 0 }),
+                dispatchActionWithAck: async () => ({ ok: true, action: "me.cut", forwardedClients: 1 })
+            }
+        );
+        assert.strictEqual(resAckOk.statusCode, 200);
+        assert.strictEqual(JSON.parse(resAckOk.body).action, "me.cut");
+
+        const resAckFail = createRes();
+        await handleCompanionApiRequest(
+            { url: "/api/action", method: "POST" },
+            resAckFail,
+            {
+                ...apiCtx,
+                readJsonBody: async () => ({ osc: "/atem/bad/path" }),
+                dispatchActionWithAck: async () => ({ ok: false, error: "Unsupported OSC address", forwardedClients: 1 })
+            }
+        );
+        assert.strictEqual(resAckFail.statusCode, 400);
+        assert.strictEqual(JSON.parse(resAckFail.body).ok, false);
+        assert.strictEqual(JSON.parse(resAckFail.body).error, "Unsupported OSC address");
+
+        const resAckPending = createRes();
+        await handleCompanionApiRequest(
+            { url: "/api/action", method: "POST" },
+            resAckPending,
+            {
+                ...apiCtx,
+                readJsonBody: async () => ({ type: "me.cut", me: 0 }),
+                dispatchActionWithAck: async () => ({ ok: true, pending: true, forwardedClients: 0 })
+            }
+        );
+        assert.strictEqual(resAckPending.statusCode, 200);
+        assert.strictEqual(JSON.parse(resAckPending.body).pending, true);
+    }
+
+    console.log("  [PASS] Bridge server commands, scaling, SS batch coalescing & 2-way feedback verified\n");
 }
 
 module.exports = { runBridgeTests };

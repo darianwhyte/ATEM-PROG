@@ -28,7 +28,9 @@ const HistoryManager = (() => {
         "storageRestore",
         "workspace",
         "previewMode",
-        "activeDSK"
+        "activeDSK",
+        "gfxTick",
+        "gfxTimerDraft"
     ]);
 
     // Continuous drag/slider reasons that coalesce into a single undo step per gesture
@@ -54,7 +56,8 @@ const HistoryManager = (() => {
         "dskClip",
         "dskGain",
         "dskMask",
-        "generatorColor"
+        "generatorColor",
+        "gfxTransform"
     ]);
 
     let _undoStack = [];
@@ -128,6 +131,7 @@ const HistoryManager = (() => {
             busFollowRules: Array.isArray(state.busFollowRules) ? state.busFollowRules : [],
             customSSPresets: Array.isArray(state.customSSPresets) ? state.customSSPresets : [],
             customBusPages: Array.isArray(state.customBusPages) ? state.customBusPages : [],
+            gfx: state.gfx || null,
             streaming: state.streaming ? {
                 serviceName: state.streaming.serviceName || "YouTube",
                 url: state.streaming.url || "",
@@ -273,6 +277,31 @@ const HistoryManager = (() => {
         state.busFollowRules = Array.isArray(snap.busFollowRules) ? snap.busFollowRules : [];
         state.customSSPresets = Array.isArray(snap.customSSPresets) ? snap.customSSPresets : [];
         state.customBusPages = Array.isArray(snap.customBusPages) ? snap.customBusPages : [];
+        if (typeof createDefaultGfxState === "function") {
+            const defGfx = createDefaultGfxState();
+            const g = snap.gfx;
+            if (g && typeof g === "object") {
+                state.gfx = {
+                    ...defGfx,
+                    ...g,
+                    theme: { ...defGfx.theme, ...(g.theme || {}) },
+                    output: {
+                        ...defGfx.output,
+                        ...(g.output || {}),
+                        mode: g.output?.mode || (g.output?.activePath === "mediaPool" ? "atemMp" : "webpage")
+                    },
+                    outputs: Array.isArray(g.outputs) && g.outputs.length ? g.outputs : defGfx.outputs,
+                    channels: Array.isArray(g.channels) && g.channels.length ? g.channels : defGfx.channels,
+                    liveSlots: g.liveSlots && typeof g.liveSlots === "object" ? g.liveSlots : {},
+                    cues: Array.isArray(g.cues) ? g.cues : defGfx.cues,
+                    customTemplates: Array.isArray(g.customTemplates) ? g.customTemplates : [],
+                    timers: g.timers && typeof g.timers === "object" ? g.timers : {},
+                    dataFeed: { ...defGfx.dataFeed, ...(g.dataFeed || {}) }
+                };
+            } else {
+                state.gfx = defGfx;
+            }
+        }
         if (snap.streaming) {
             const curS = state.streaming || (typeof createDefaultStreamingState === "function" ? createDefaultStreamingState() : {});
             state.streaming = { ...curS, ...snap.streaming };
@@ -391,6 +420,9 @@ const HistoryManager = (() => {
         if (typeof StateStorage !== "undefined") {
             StateStorage.scheduleSave();
         }
+        if (typeof GfxEngine !== "undefined" && typeof GfxEngine.broadcastCurrentState === "function") {
+            GfxEngine.broadcastCurrentState();
+        }
     }
 
     function undo() {
@@ -480,6 +512,7 @@ const HistoryManager = (() => {
         init,
         reset,
         checkpoint: commitSnapshot,
+        scheduleCommit,
         commitPending: () => { if (_debounceTimer !== null) commitSnapshot(); },
         captureCompactState,
         applyCompactState,

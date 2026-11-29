@@ -100,27 +100,54 @@ function renderExpandableSyncGroupHtml({ id, key, title, parentChecked, expanded
     `;
 }
 
-function renderCompanionOscCardHtml(esc) {
+function renderCompanionOscCardHtml(esc, b = {}) {
     const httpOrigin = (typeof location !== "undefined" && (location.protocol === "http:" || location.protocol === "https:") && location.origin)
         ? location.origin
         : "http://127.0.0.1:8993";
+    const targets = Array.isArray(b.oscTargets) ? b.oscTargets : [];
+    const bridgeUp = !!b.bridgeOpen;
     return `
-        <div class="sw-companion-osc-card" style="padding:10px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border); display:flex; flex-direction:column; gap:6px;">
+        <div class="sw-companion-osc-card" style="padding:10px; border-radius:8px; background:var(--bg-elevated); border:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
             <div class="field-row" style="justify-content:space-between;">
-                <span class="section-label">Companion &amp; OSC API</span>
+                <span class="section-label">Companion &amp; OSC Two-Way API</span>
                 <span class="badge cyan">Pro Integrations</span>
             </div>
             <div class="muted" style="font-size:11px;">
-                Local &amp; LAN control endpoints validated through <code>AtemActions</code>:
+                Local &amp; LAN control + live feedback validated through <code>AtemActions</code>:
             </div>
             <div class="mono" style="font-size:10px; display:flex; flex-direction:column; gap:3px; padding:6px 8px; border-radius:5px; background:var(--bg-surface); border:1px solid var(--border);">
                 <div><strong>GET</strong> ${esc(httpOrigin)}/api/state</div>
+                <div><strong>GET</strong> ${esc(httpOrigin)}/api/variables <span class="muted">(Companion variables)</span></div>
+                <div><strong>GET</strong> ${esc(httpOrigin)}/api/events <span class="muted">(SSE live diffs)</span></div>
                 <div><strong>GET</strong> ${esc(httpOrigin)}/api/osc</div>
-                <div><strong>POST</strong> ${esc(httpOrigin)}/api/action</div>
-                <div class="muted">UDP OSC env: <code>ATEM_OSC_PORT=8994</code></div>
+                <div><strong>POST</strong> ${esc(httpOrigin)}/api/action <span class="muted">(correlated ack)</span></div>
+                <div class="muted">UDP OSC env: <code>ATEM_OSC_PORT=8994</code> · <code>ATEM_OSC_FEEDBACK=host:port</code></div>
             </div>
             <div class="mono muted" style="font-size:10px; line-height:1.4;">
-                /atem/me/1/cut · /atem/me/1/program · /atem/dsk/1/onair · /atem/ss/1/preset
+                /atem/me/1/cut · /atem/me/1/program · /atem/dsk/1/onair · /atem/ss/1/preset · /atem/gfx/take · /atem/gfx/outall
+            </div>
+
+            <div style="border-top:1px solid var(--border); padding-top:8px; display:flex; flex-direction:column; gap:6px;">
+                <div class="field-row" style="justify-content:space-between; align-items:center;">
+                    <span class="section-label" style="font-size:11px;">Outbound OSC Feedback Targets</span>
+                    <button class="btn btn-xs" id="btnOscSyncNow" ${bridgeUp ? "" : "disabled"} title="Push current tally, M/E, DSK, Aux and GFX state to all OSC feedback targets">↻ Sync Feedback</button>
+                </div>
+                ${targets.length ? `
+                    <div style="display:flex; flex-direction:column; gap:4px;">
+                        ${targets.map(t => `
+                            <div class="field-row" style="justify-content:space-between; align-items:center; padding:4px 7px; border-radius:5px; background:var(--bg-surface); border:1px solid var(--border); font-size:11px;">
+                                <span class="mono">${esc(t.host)}:${esc(t.port)}${t.includeTimers ? ' <span class="badge cyan">Timers</span>' : ""}</span>
+                                <button class="btn btn-xs btn-ghost" data-osc-remove="${esc(t.id)}" title="Remove OSC target">✕</button>
+                            </div>
+                        `).join("")}
+                    </div>
+                ` : `<div class="muted" style="font-size:10px;">No UDP OSC feedback targets configured. Add Companion / TouchOSC below.</div>`}
+                <div class="field-row" style="gap:5px; align-items:center;">
+                    <input type="text" id="inpOscHost" value="127.0.0.1" placeholder="127.0.0.1" class="mono" style="flex:1; min-width:85px; font-size:11px;" aria-label="OSC Feedback Target Host">
+                    <input type="number" id="inpOscPort" value="12321" min="1" max="65535" placeholder="12321" class="mono" style="width:70px; font-size:11px;" aria-label="OSC Feedback Target Port">
+                    <label class="check-row" style="font-size:10px; white-space:nowrap;" title="Include 1Hz /atem/gfx/timer/* updates"><input type="checkbox" id="chkOscTimers"> 1Hz Timers</label>
+                    <button class="btn btn-xs btn-primary" id="btnOscAddTarget" ${bridgeUp ? "" : "disabled"}>+ Add</button>
+                </div>
             </div>
         </div>
     `;
@@ -300,7 +327,7 @@ function renderBridgeTabHtml(b, esc, proMode) {
                 </div>
             </div>
 
-            ${proMode ? renderCompanionOscCardHtml(esc) : ""}
+            ${proMode ? renderCompanionOscCardHtml(esc, b) : ""}
         </div>
     `;
 }
@@ -399,6 +426,29 @@ function wireBridgeTab(root, ctx) {
     root.querySelector("#btnDrvPush")?.addEventListener("click", () => {
         if (!confirm("Push selected settings to the connected live ATEM switcher?")) return;
         AtemBridge.pushConfig(buildSelectivePayload());
+    });
+
+    root.querySelector("#btnOscAddTarget")?.addEventListener("click", () => {
+        const host = root.querySelector("#inpOscHost")?.value?.trim() || "";
+        const port = Number(root.querySelector("#inpOscPort")?.value);
+        const includeTimers = !!root.querySelector("#chkOscTimers")?.checked;
+        if (!host || !Number.isInteger(port) || port < 1 || port > 65535) {
+            AppUI.showToast?.("Enter valid OSC host and port (1-65535).", true);
+            return;
+        }
+        if (AtemBridge.addOscTarget?.({ host, port, includeTimers })) {
+            AppUI.showToast?.(`Added OSC target ${host}:${port}`);
+        }
+    });
+    root.querySelectorAll("[data-osc-remove]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            AtemBridge.removeOscTarget?.(btn.dataset.oscRemove);
+        });
+    });
+    root.querySelector("#btnOscSyncNow")?.addEventListener("click", () => {
+        if (AtemBridge.syncOscFeedbackNow?.()) {
+            AppUI.showToast?.("Synced OSC feedback");
+        }
     });
 }
 

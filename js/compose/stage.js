@@ -52,7 +52,14 @@ export function syncLiveStageOverlays(ctx) {
     // Live-update numeric slider readout labels AND paired linked range thumbs in place
     const setRo = (id, text) => {
         const sp = document.querySelector(`[data-ro="${id}"]`);
-        if (sp) sp.textContent = text;
+        if (!sp) return;
+        if (sp.tagName === "INPUT") {
+            if (document.activeElement !== sp) {
+                sp.value = String(text ?? "").replace(/\s*(%|px|ms|fps|f)$/i, "");
+            }
+        } else {
+            sp.textContent = text;
+        }
     };
     const syncRange = (selector, val) => {
         const inp = document.querySelector(selector);

@@ -117,6 +117,7 @@
                 .replace(/"/g, "&quot;")
                 .replace(/'/g, "&#39;");
         },
+        enhanceRangeInputs(root) { if (typeof enhanceRangeInputs === "function") enhanceRangeInputs(root); },
         isProMode() { return this._proMode; },
         setProMode(v) { this._proMode = !!v; },
         toast() {},
@@ -162,6 +163,8 @@
 <script type="module" src="js/ui/overlays.js"></script>
 <script type="module" src="js/ui/view-switcher.js"></script>
 <script type="module" src="js/ui/view-compose.js"></script>
+<script type="module" src="js/gfx/engine.js"></script>
+<script type="module" src="js/ui/view-gfx.js"></script>
 <script src="js/ui/view-routing.js"></script>
 <script src="js/ui/view-macros.js"></script>
 <script src="js/ui/view-media.js"></script>

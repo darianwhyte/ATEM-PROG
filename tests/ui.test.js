@@ -1307,8 +1307,559 @@ const AtemUiTestSuite = (() => {
                         await OverlaysUI.openConnectionsDrawer("bridge");
                         assert(!!document.querySelector("[data-sync-expand]"), "Pro Mode reveals expandable Selective Push/Pull sub-trees");
                         const oscCard = document.querySelector(".sw-companion-osc-card");
-                        assert(!!oscCard && oscCard.textContent.includes("/api/state") && oscCard.textContent.includes("/api/action"), "Pro Mode renders Companion & OSC API reference card");
+                        assert(!!oscCard && oscCard.textContent.includes("/api/state") && oscCard.textContent.includes("/api/variables") && oscCard.textContent.includes("/api/events") && oscCard.textContent.includes("/api/action"), "Pro Mode renders Two-Way Companion & OSC API card");
+                        assert(!!document.querySelector("#inpOscHost") && !!document.querySelector("#inpOscPort") && !!document.querySelector("#btnOscAddTarget") && !!document.querySelector("#btnOscSyncNow"), "Pro Mode Bridge Drawer renders Outbound OSC feedback target controls");
+
+                        // 3. Correlated reqId -> actionResult ack & OSC target WS round-trip over mock transport
+                        const sentMsgs = [];
+                        AtemBridge._attachMockTransport({ readyState: 1, send: (raw) => sentMsgs.push(JSON.parse(raw)) }, { connected: true });
+                        try {
+                            AtemBridge._handleMockMessage({ type: "remoteAction", reqId: "req_1", action: { type: "me.cut", me: 0 } });
+                            AtemBridge._handleMockMessage({ type: "oscAction", reqId: "req_2", address: "/atem/bad/unknown", args: [] });
+                            const ack1 = sentMsgs.find(m => m.cmd === "actionResult" && m.reqId === "req_1");
+                            const ack2 = sentMsgs.find(m => m.cmd === "actionResult" && m.reqId === "req_2");
+                            assert(!!ack1 && ack1.ok === true && ack1.action === "me.cut", "AtemBridge returns ok:true actionResult ack for valid reqId");
+                            assert(!!ack2 && ack2.ok === false && !!ack2.error, "AtemBridge returns ok:false actionResult ack for rejected OSC reqId");
+
+                            AtemBridge._handleMockMessage({ type: "oscTargets", targets: [{ id: "127.0.0.1:12321", host: "127.0.0.1", port: 12321, includeTimers: true }] });
+                            assertEqual(AtemBridge.getStatus().oscTargets.length, 1, "AtemBridge tracks oscTargets from bridge message");
+
+                            await OverlaysUI.openConnectionsDrawer("bridge");
+                            assert(document.querySelector(".sw-companion-osc-card").textContent.includes("127.0.0.1:12321"), "Bridge Drawer displays synced OSC target");
+                            document.getElementById("inpOscHost").value = "127.0.0.1";
+                            document.getElementById("inpOscPort").value = "12322";
+                            document.getElementById("btnOscAddTarget").click();
+                            assert(sentMsgs.some(m => m.cmd === "addOscTarget" && m.target?.port === 12322), "Clicking + Add dispatches addOscTarget over WS");
+                            document.getElementById("btnOscSyncNow").click();
+                            assert(sentMsgs.some(m => m.cmd === "syncOscFeedbackNow"), "Clicking Sync Feedback dispatches syncOscFeedbackNow over WS");
+                        } finally {
+                            AtemBridge._detachMockTransport();
+                        }
                         OverlaysUI.close();
+                    }
+                }
+            ]
+        },
+        {
+            name: "20. UI E2E: Broadcast GFX Studio — 11 Templates, Data Lists, Partial/Full Refresh & Path A/B",
+            tests: [
+                {
+                    name: "All 11 templates render safely, escape HTML, support Data Lists, Timers, Scoreboard & Live JSON feeds",
+                    fn: async () => {
+                        resetFreshProfile("ATEM Mini Pro");
+                        if (typeof createDefaultGfxState === "function") state.gfx = createDefaultGfxState();
+                        assert(typeof GfxEngine !== "undefined", "GfxEngine global exposed");
+                        assertEqual(GfxEngine.GFX_TEMPLATES.length, 11, "All 11 built-in broadcast templates registered");
+
+                        // 1. Verify XSS escaping & rendering across every built-in template
+                        GfxEngine.GFX_TEMPLATES.forEach(tpl => {
+                            const rendered = GfxEngine.renderCueHtml({
+                                id: `test_${tpl.id}`,
+                                templateId: tpl.id,
+                                fields: { title: "<script>alert(1)</script>Safe", subtitle: "Role & Co", question: "Q?" }
+                            });
+                            assert(rendered.html.includes("data-gfx-cue="), `Template ${tpl.id} rendered wrapper`);
+                            assert(!rendered.html.includes("<script>"), `Template ${tpl.id} escaped <script> tags`);
+                        });
+
+                        // 2. Bulk Data List import + Timer preset parsing + stepping
+                        const l3 = GfxEngine.ensureGfxState().cues[0];
+                        const added = GfxEngine.importCueItemsFromText(l3.id, "Dana Lin | VP Product\nChris Park, Stage Director", { replace: true });
+                        assertEqual(added, 2, "Parsed pipe and comma-delimited Data List rows");
+                        await GfxEngine.selectCueItem(l3.id, 1, { takeIfLive: false });
+                        assertEqual(GfxEngine.resolveCueFields(l3).title, "Chris Park", "Selected second speaker from list");
+
+                        // 3. Compound template (agenda-overlay): timer + session list + partial refresh hint
+                        const agenda = GfxEngine.getCue("cue_agenda_1");
+                        let lastHint = null;
+                        const unsub = GfxEngine.subscribe((ev) => { if (ev.updateHint) lastHint = ev.updateHint; });
+                        await GfxEngine.takeCue(agenda.id, { skipMediaPool: true });
+                        assertEqual(lastHint.mode, "full", "Initial mount uses full entrance animation");
+                        GfxEngine.setCueField(agenda.id, "blurb", "Updated session details");
+                        assertEqual(lastHint.mode, "partial", "Compound agenda updates blurb in place via partial refresh");
+                        GfxEngine.timerStart(agenda.id);
+                        assertEqual(GfxEngine.ensureGfxState().timers[agenda.id].running, true, "Agenda countdown timer started");
+                        GfxEngine.timerPause(agenda.id);
+
+                        // 4. Scoreboard + Live JSON Data Feed interpolation
+                        const scoreCue = GfxEngine.addCue("scoreboard-bar", {
+                            fields: { teamA: "{{feed.match.home}}", teamB: "LIONS", scoreA: 0, scoreB: 1 }
+                        });
+                        GfxEngine.setCueFieldBinding(scoreCue.id, "scoreA", "match.scoreA");
+                        GfxEngine.applyExternalData({ match: { home: "TIGERS", scoreA: 4 } });
+                        const scoreResolved = GfxEngine.resolveCueFields(scoreCue);
+                        assertEqual(scoreResolved.teamA, "TIGERS", "Inline {{feed.match.home}} resolved from live JSON");
+                        assertEqual(scoreResolved.scoreA, 4, "Bound JSON path updated Scoreboard A");
+                        GfxEngine.adjustScore(scoreCue.id, "b", 2);
+                        assertEqual(scoreCue.fields.scoreB, 3, "Scoreboard +2 adjusted Team B score");
+                        unsub();
+                    }
+                },
+                {
+                    name: "Path A (ATEM MP Static) & Webpage (Dynamic) separable outputs, modals & ATEM input auto-keying",
+                    fn: async () => {
+                        resetFreshProfile("ATEM 2 M/E Constellation HD");
+                        if (typeof createDefaultGfxState === "function") state.gfx = createDefaultGfxState();
+                        GfxEngine.updateOutput({ mode: "atemMp", assignedMPs: [0, 1], swapStrategy: "cut", autoDskIndex: 0, autoDskMode: "cut" });
+                        const agenda = GfxEngine.getCue("cue_agenda_1");
+
+                        // Batch bake Data List items into Media Pool
+                        const baked = await GfxEngine.bakeCueList(agenda.id);
+                        assertEqual(baked.length, 2, "Baked all 2 agenda session list items to Media Pool stills");
+                        assert(state.media.some(m => m.id === baked[0].slotId && m.kind === "still"), "Media Pool populated with still entry");
+
+                        // Path A Ping-Pong scratch slot alternation with assigned MP
+                        const l3 = GfxEngine.ensureGfxState().cues[0];
+                        l3.bakedSlotId = null;
+                        l3.items = [{ title: "Test Speaker", subtitle: "Host" }];
+                        await GfxEngine.takeCue(l3.id, { modeOverride: "atemMp" });
+                        const firstMpSlot = state.mediaPlayers[0].mediaId;
+                        const pair = GfxEngine.getScratchSlotPair();
+                        assert(pair.includes(firstMpSlot), `Assigned scratch slot from pair [${pair.join(",")}]`);
+                        assertEqual(getDSK(0).enabled, true, "Auto DSK turned On Air for ATEM MP mode");
+                        GfxEngine.outAll();
+                        assertEqual(getDSK(0).enabled, false, "OUT ALL cleared DSK off air");
+
+                        // Separable named Webpage outputs + ATEM control panel live input/keyer switching
+                        GfxEngine.updateOutput({ mode: "webpage" });
+                        GfxEngine.updateOutputTarget("program", { fillInput: "input7", autoKeyTarget: "me0:usk:0" });
+                        GfxEngine.updateOutputTarget("foldback", { fillInput: "input8", autoKeyTarget: "aux:1" });
+                        const ledOut = GfxEngine.addOutput("LED Wall", { bgMode: "lumaBlack" });
+                        assert(GfxEngine.getOutputs().some(o => o.id === ledOut.id), "Added custom separable Webpage output");
+
+                        await GfxEngine.takeCue("cue_l3_1");
+                        await GfxEngine.takeCue("cue_timer_1");
+                        assertEqual(GfxEngine.getSlot("program", "main").state, "on", "Program output main layer is live");
+                        assertEqual(GfxEngine.getSlot("foldback", "main").state, "on", "Foldback output main layer is independently live");
+                        assertEqual(state.workspaces[0].data.usk[0].source, "input7", "Webpage mode routed Fill Input 7 to M/E 1 USK 1");
+                        assertEqual(state.workspaces[0].data.usk[0].enabled, true, "Webpage mode turned M/E 1 USK 1 On Air");
+                        assertEqual(getOutputData(1).source, "input8", "Foldback output auto-routed Aux 1 to Input 8");
+
+                        GfxEngine.outOutput("foldback");
+                        assertEqual(GfxEngine.getSlot("foldback", "main").state, "off", "Cleared foldback output");
+                        assertEqual(GfxEngine.getSlot("program", "main").state, "on", "Program output stayed On Air when Foldback cleared");
+                        GfxEngine.outAll();
+                        assertEqual(state.workspaces[0].data.usk[0].enabled, false, "OUT ALL cleared USK 1 off air");
+
+                        // Mount GFX Studio UI & verify + Add Cue overlay modal opens & creates cue
+                        const stage = getStage();
+                        ViewGfx.render(stage);
+                        assert(!!stage.querySelector(".gfx-view"), "Mounted GFX Studio view");
+                        assert(!!stage.querySelector("#gfxStudioStageRoot [data-gfx-cue]"), "Live 16:9 GFX preview rendered active cue");
+
+                        stage.querySelector("#btnGfxAddCue")?.click();
+                        const modalBox = document.querySelector("#gfxModalHost.overlay-backdrop .modal-box");
+                        assert(!!modalBox, "+ Add Cue opened visible .overlay-backdrop .modal-box modal");
+                        modalBox.querySelector('[data-pick-tpl="qa-card"]')?.click();
+                        assert(!document.getElementById("gfxModalHost"), "Picking template closed modal cleanly");
+                        assert(GfxEngine.ensureGfxState().cues.some(c => c.templateId === "qa-card"), "Added Q&A card cue from modal");
+
+                        // Output tab mode switcher (ATEM MP vs Webpage Dynamic)
+                        stage.querySelector('[data-gfx-itab="output"]')?.click();
+                        assert(!!stage.querySelector("#btnGfxAddOutput"), "Webpage mode shows + New Output & output cards");
+                        stage.querySelector('[data-gfx-mode="atemMp"]')?.click();
+                        assert(!!stage.querySelector("#selGfxSwapStrategy"), "ATEM MP mode shows MP checkboxes & Swap Strategy");
+                        assert(!!stage.querySelector(".ro-num-input"), "GFX Fade slider upgraded to typeable numeric readout");
+                        stage.querySelector('[data-gfx-mode="webpage"]')?.click();
+                        document.getElementById("gfxModalHost")?.remove();
+
+                        // Compose typeable slider readouts & arrow-key layer nudge
+                        ViewCompose.resetSelection();
+                        ViewCompose.render(stage);
+                        stage.querySelector('[data-itab="transform"]')?.click();
+                        const posXRo = stage.querySelector('[data-ro="posX"]');
+                        const scaleRo = stage.querySelector('[data-ro="scale"]');
+                        assert(posXRo?.tagName === "INPUT" && scaleRo?.tagName === "INPUT", "Compose slider readouts are typeable inputs");
+                        posXRo.value = "-6.5";
+                        posXRo.dispatchEvent(new Event("change", { bubbles: true }));
+                        assertEqual(state.workspaces[4].data.boxes[0].x, -6.5, "Typing into Position X readout updates SuperSource Box 1 X");
+                        scaleRo.value = "75";
+                        scaleRo.dispatchEvent(new Event("change", { bubbles: true }));
+                        assertEqual(state.workspaces[4].data.boxes[0].size, 0.75, "Typing into Scale readout updates SuperSource Box 1 Size");
+                        const prevY = Number(state.workspaces[4].data.boxes[0].y || 0);
+                        ViewCompose.nudgeSelectedLayer(1.5, -0.5);
+                        assertEqual(state.workspaces[4].data.boxes[0].x, -5, "nudgeSelectedLayer bumped Box 1 X");
+                        assertEqual(state.workspaces[4].data.boxes[0].y, Number((prevY - 0.5).toFixed(2)), "nudgeSelectedLayer bumped Box 1 Y");
+                    }
+                },
+                {
+                    name: "GFX Stage 2: cue transform move/resize, broadcast timer HH:MM:SS & modes, and custom visual/HTML designer",
+                    fn: async () => {
+                        const stage = getStage();
+                        ViewGfx.render(stage);
+
+                        // 1. Position Presets, Freeform Mode & Smart Scaling + arrow nudge
+                        const cues = GfxEngine.ensureGfxState().cues;
+                        assert(cues.length > 0, "GFX has initial cues");
+                        const firstCueId = cues[0].id;
+                        ViewGfx.setSelectedCueId(firstCueId);
+                        GfxEngine.previewCue(firstCueId);
+                        GfxEngine.resetCueTransform(firstCueId);
+                        ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-itab="cue"]')?.click();
+
+                        // Preset mode by default: X/Y sliders hidden, Scale bounded 0.5..1.5, drag surface locked
+                        assert(!stage.querySelector("#rngGfxPosX") && !stage.querySelector("#rngGfxPosY"), "Preset mode hides Freeform X/Y sliders");
+                        const presetScale = stage.querySelector("#rngGfxScale");
+                        assert(!!presetScale && presetScale.min === "0.5" && presetScale.max === "1.5", "Preset mode bounds scale slider to 50–150%");
+                        assert(stage.querySelector("#gfxStageDragSurface")?.classList.contains("locked"), "Stage drag overlay is locked in Preset mode");
+
+                        // Picking a position preset updates .gfx-pos-* class & clamps scale
+                        stage.querySelector('[data-gfx-pospreset="top-right"]')?.click();
+                        let updatedCue = GfxEngine.getCue(firstCueId);
+                        assertEqual(updatedCue.transform.mode, "preset", "Preset pad keeps preset mode");
+                        assertEqual(updatedCue.transform.preset, "top-right", "Preset pad sets top-right anchor");
+                        assertEqual(updatedCue.transform.x, 0, "Preset mode keeps X at 0");
+                        assert(!!stage.querySelector(".gfx-cue-transform.gfx-pos-top-right"), "Stage applies .gfx-pos-top-right class");
+
+                        // Switching to Freeform reveals X/Y sliders (-100..100), full Scale (0.2..3.0), & unlocks drag
+                        const posSel = stage.querySelector("#selGfxPosMode");
+                        posSel.value = "freeform";
+                        posSel.dispatchEvent(new Event("change", { bubbles: true }));
+                        const rngX = stage.querySelector("#rngGfxPosX");
+                        const rngY = stage.querySelector("#rngGfxPosY");
+                        const freeScale = stage.querySelector("#rngGfxScale");
+                        assert(!!rngX && rngX.min === "-100" && rngX.max === "100", "Freeform mode reveals Position X (-100..100)");
+                        assert(!!rngY && rngY.min === "-100" && rngY.max === "100", "Freeform mode reveals Position Y (-100..100)");
+                        assert(!!freeScale && freeScale.min === "0.2" && freeScale.max === "3.0", "Freeform mode unlocks Scale (20–300%)");
+                        assert(!stage.querySelector("#gfxStageDragSurface")?.classList.contains("locked"), "Stage drag overlay unlocks in Freeform mode");
+
+                        GfxEngine.setCueTransform(firstCueId, { mode: "freeform", x: 65, y: -40, scale: 2.4 });
+                        updatedCue = GfxEngine.getCue(firstCueId);
+                        assertEqual(updatedCue.transform.x, 65, "Freeform accepts wide X (+65%)");
+                        assertEqual(updatedCue.transform.y, -40, "Freeform accepts wide Y (-40%)");
+                        assertEqual(updatedCue.transform.scale, 2.4, "Freeform accepts wide Scale (240%)");
+
+                        GfxEngine.setCueTransform(firstCueId, { x: 12, y: -8, scale: 0.85 });
+                        updatedCue = GfxEngine.getCue(firstCueId);
+                        assertEqual(updatedCue.transform.x, 12, "setCueTransform updates X");
+                        assertEqual(updatedCue.transform.y, -8, "setCueTransform updates Y");
+                        assertEqual(updatedCue.transform.scale, 0.85, "setCueTransform updates Scale (0.85 = 85%)");
+                        ViewGfx.nudgeSelectedCue(1.5, 2);
+                        updatedCue = GfxEngine.getCue(firstCueId);
+                        assertEqual(updatedCue.transform.x, 13.5, "nudgeSelectedCue bumps X");
+                        assertEqual(updatedCue.transform.y, -6, "nudgeSelectedCue bumps Y");
+                        ViewGfx.render(stage);
+                        const xformEl = stage.querySelector(".gfx-cue-transform");
+                        assert(!!xformEl && xformEl.style.transform.includes("scale(0.85)"), "Stage HTML renders .gfx-cue-transform with scale(0.85)");
+                        GfxEngine.resetCueTransform(firstCueId);
+                        updatedCue = GfxEngine.getCue(firstCueId);
+                        assertEqual(updatedCue.transform.mode, "preset", "resetCueTransform restores preset mode");
+                        assertEqual(updatedCue.transform.preset, "default", "resetCueTransform restores default preset");
+                        assertEqual(updatedCue.transform.x, 0, "resetCueTransform resets X to 0");
+                        assertEqual(updatedCue.transform.scale, 1, "resetCueTransform resets Scale to 1");
+
+                        // 2. Broadcast Stage Timer: HH:MM:SS, startToEnd gap, overtime formatting, nudges, flash message
+                        const timerCue = GfxEngine.addCue("countdown-timer", { title: "Keynote Timer", outputId: "program" });
+                        assert(!!timerCue, "Countdown timer cue created");
+                        GfxEngine.updateTimerConfig(timerCue.id, {
+                            mode: "countdown",
+                            durationHms: "01:15:30",
+                            allowOvertime: true,
+                            warnSec: 300,
+                            dangerSec: 60,
+                            message: "Wrap up soon",
+                            messageFlash: true
+                        });
+                        let liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
+                        assertEqual(liveTimer.durationSec, 4530, "HH:MM:SS 01:15:30 parses to 4530 seconds");
+                        assertEqual(liveTimer.messageFlash, true, "Timer flash message flag stored");
+
+                        GfxEngine.updateTimerConfig(timerCue.id, {
+                            mode: "startToEnd",
+                            startTime: "14:00",
+                            endTime: "14:45"
+                        });
+                        liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
+                        assertEqual(liveTimer.mode, "startToEnd", "Timer switches to startToEnd mode");
+                        assertEqual(liveTimer.durationSec, 2700, "startToEnd 14:00->14:45 computes 2700s gap");
+
+                        GfxEngine.updateTimerConfig(timerCue.id, {
+                            mode: "countdown",
+                            durationHms: "00:05:00",
+                            remainingSec: -12,
+                            allowOvertime: true
+                        });
+                        ViewGfx.setSelectedCueId(timerCue.id);
+                        GfxEngine.previewCue(timerCue.id);
+                        ViewGfx.render(stage);
+                        assert(stage.textContent.includes("-00:12"), "Overtime -12s renders as -00:12 on cue preview");
+                        GfxEngine.timerAdjustSec(timerCue.id, 60);
+                        liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
+                        assertEqual(liveTimer.remainingSec, 48, "timerAdjustSec +60s nudges -12s to +48s");
+
+                        // 2b. Timer Mode dropdown swaps inspector fields immediately & Wall Clock hides progress bar
+                        stage.querySelector('[data-gfx-itab="cue"]')?.click();
+                        const modeSel = stage.querySelector("#selGfxTimerMode");
+                        assert(!!modeSel, "Timer mode selector rendered");
+                        modeSel.value = "startToEnd";
+                        modeSel.dispatchEvent(new Event("change", { bubbles: true }));
+                        assert(!!stage.querySelector("#inpGfxTimerStart") && !!stage.querySelector("#inpGfxTimerEnd"), "Switching to startToEnd renders Start/End inputs");
+                        assert(!stage.querySelector("#inpGfxTimerHms"), "Switching to startToEnd hides HH:MM:SS duration input");
+                        liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
+                        assert(liveTimer.durationSec > 0, "startToEnd initializes non-zero Computed Gap");
+
+                        stage.querySelector("#selGfxTimerMode").value = "clock";
+                        stage.querySelector("#selGfxTimerMode").dispatchEvent(new Event("change", { bubbles: true }));
+                        assert(!stage.querySelector("#inpGfxTimerHms"), "Wall Clock hides Duration input");
+                        assert(!stage.querySelector("#btnGfxTimerToggle"), "Wall Clock hides Start/Pause transport button");
+                        assert(stage.querySelectorAll("[data-gfx-tadj]").length === 0, "Wall Clock hides timer nudge buttons");
+                        assert(!!stage.querySelector("#chkGfxClock24h"), "Wall Clock shows 24-Hour Clock checkbox");
+                        assert(!stage.querySelector("#gfxStudioStageRoot .gfx-timer-progress"), "Wall Clock omits progress bar from stage output");
+
+                        // Switch back to countdown before message workflow checks
+                        stage.querySelector("#selGfxTimerMode").value = "countdown";
+                        stage.querySelector("#selGfxTimerMode").dispatchEvent(new Event("change", { bubbles: true }));
+                        assert(!!stage.querySelector("#gfxStudioStageRoot .gfx-timer-progress"), "Countdown restores progress bar");
+
+                        // 2c. Explicit Speaker Message Push/Hide/Replace workflow
+                        const msgInp = stage.querySelector("#inpGfxTimerMsg");
+                        assert(!!msgInp, "Speaker message draft input rendered");
+                        msgInp.value = "Wrap up NOW";
+                        msgInp.dispatchEvent(new Event("input", { bubbles: true }));
+                        liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
+                        assertEqual(liveTimer.message, "Wrap up NOW", "Typing updates speaker message draft");
+                        assertEqual(liveTimer.messageVisible, false, "Typing does NOT auto-show speaker message on screen");
+                        ViewGfx.render(stage);
+                        assertEqual(stage.querySelector("#gfxStudioStageRoot .gfx-timer-msg")?.style.display, "none", "Stage keeps unpushed draft message hidden");
+
+                        stage.querySelector("#btnGfxTimerMsgPush")?.click();
+                        liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
+                        assertEqual(liveTimer.messageVisible, true, "Push to Screen shows speaker message");
+                        const pushedMsgEl = stage.querySelector("#gfxStudioStageRoot .gfx-timer-msg");
+                        assert(pushedMsgEl?.style.display === "block" && pushedMsgEl.textContent.includes("Wrap up NOW"), "Pushed speaker message renders live on stage");
+
+                        const chkReplace = stage.querySelector("#chkGfxTimerMsgReplace");
+                        chkReplace.checked = true;
+                        chkReplace.dispatchEvent(new Event("change", { bubbles: true }));
+                        liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
+                        assertEqual(liveTimer.messageReplace, true, "Replace Timer toggle saved");
+                        assertEqual(stage.querySelector("#gfxStudioStageRoot .gfx-timer-num")?.style.display, "none", "Replace Timer hides numeric countdown");
+                        assertEqual(stage.querySelector("#gfxStudioStageRoot .gfx-timer-progress")?.style.display, "none", "Replace Timer hides progress bar");
+                        assert(stage.querySelector("#gfxStudioStageRoot .gfx-timer-msg")?.classList.contains("is-replace"), "Replace Timer adds .is-replace styling");
+
+                        stage.querySelector("#btnGfxTimerMsgHide")?.click();
+                        liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
+                        assertEqual(liveTimer.messageVisible, false, "Hide from Screen removes message from screen");
+                        assertEqual(stage.querySelector("#gfxStudioStageRoot .gfx-timer-msg")?.style.display, "none", "Stage hides message after Hide click");
+                        assertEqual(stage.querySelector("#inpGfxTimerMsg")?.value, "Wrap up NOW", "Hiding message preserves draft input text");
+
+                        // 2d. Unified AtemActions / OSC / Studio Summary GFX integration + 1Hz tick publishing
+                        const gfxTakeRes = AtemActions.dispatch({ type: "gfx.take", cueId: timerCue.id });
+                        assert(gfxTakeRes.ok, "AtemActions dispatches gfx.take cleanly");
+                        const oscOutCueRes = AtemActions.dispatchOsc("/atem/gfx/out", [timerCue.id]);
+                        assert(oscOutCueRes.ok && !AtemBridge.buildStudioSummary().gfx.cues.some(c => c.id === timerCue.id && c.onAir), "OSC /atem/gfx/out <cueId> clears matching slot");
+                        const oscTog1 = AtemActions.dispatchOsc("/atem/gfx/toggle", [timerCue.id]);
+                        assert(oscTog1.ok && AtemBridge.buildStudioSummary().gfx.cues.some(c => c.id === timerCue.id && c.onAir), "OSC /atem/gfx/toggle takes cue On Air");
+                        const oscTimerTog1 = AtemActions.dispatchOsc("/atem/gfx/timer/toggle", [timerCue.id]);
+                        assert(oscTimerTog1.ok && GfxEngine.ensureGfxState().timers[timerCue.id].running, "OSC /atem/gfx/timer/toggle starts timer");
+                        const oscTimerTog2 = AtemActions.dispatchOsc("/atem/gfx/timer/toggle", [timerCue.id]);
+                        assert(oscTimerTog2.ok && !GfxEngine.ensureGfxState().timers[timerCue.id].running, "OSC /atem/gfx/timer/toggle pauses running timer");
+
+                        const oscMsgRes = AtemActions.dispatchOsc("/atem/gfx/timer/message", [timerCue.id, "5 Min Left", 1, 0, 1]);
+                        assert(oscMsgRes.ok, "OSC /atem/gfx/timer/message pushes speaker message");
+                        liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
+                        assert(liveTimer.messageVisible && liveTimer.liveMessage === "5 Min Left" && liveTimer.messageFlash, "OSC timer message sets liveMessage & flash");
+                        const summaryGfx = AtemBridge.buildStudioSummary().gfx;
+                        assert(summaryGfx && Array.isArray(summaryGfx.cues) && summaryGfx.cues.some(c => c.id === timerCue.id && c.onAir), "Studio summary exposes GFX cues and On Air status");
+
+                        // Verify 1Hz timer tick (gfxTick) publishes studioState over bridge
+                        const tickSent = [];
+                        AtemBridge._attachMockTransport({ readyState: 1, send: (raw) => tickSent.push(JSON.parse(raw)) }, { connected: true });
+                        try {
+                            GfxEngine.timerStart(timerCue.id);
+                            await new Promise(r => setTimeout(r, 140));
+                            tickSent.length = 0; // clear initial timerStart publish
+                            await new Promise(r => setTimeout(r, 1150));
+                            assert(tickSent.some(m => m.cmd === "publishStudioState"), "1Hz gfxTick publishes studioState to bridge for live timer feedback");
+                        } finally {
+                            GfxEngine.timerPause(timerCue.id);
+                            AtemBridge._detachMockTransport();
+                        }
+
+                        const oscTog2 = AtemActions.dispatchOsc("/atem/gfx/toggle", [timerCue.id]);
+                        assert(oscTog2.ok && !AtemBridge.buildStudioSummary().gfx.cues.some(c => c.id === timerCue.id && c.onAir), "OSC /atem/gfx/toggle second call takes cue Off Air");
+                        const oscOutRes = AtemActions.dispatchOsc("/atem/gfx/outall");
+                        assert(oscOutRes.ok && !AtemBridge.buildStudioSummary().gfx.cues.some(c => c.onAir), "OSC /atem/gfx/outall clears live GFX slots");
+
+                        // 3. Custom Visual Designer & HTML/CSS toggle (with <script> stripping)
+                        const customTpl = GfxEngine.addCustomTemplate({
+                            name: "Stage Test Badge",
+                            kind: "visual",
+                            elements: [
+                                { id: "el-shape", kind: "shape", x: 10, y: 70, w: 35, h: 16, bg: "#1e293b", radius: 10 },
+                                { id: "el-txt", kind: "text", x: 12, y: 74, w: 30, h: 8, text: "{{speaker}}", color: "#ffffff", fontSize: 28 },
+                                { id: "el-tmr", kind: "timer", x: 65, y: 8, w: 20, h: 10 }
+                            ]
+                        });
+                        assert(!!customTpl && Array.isArray(customTpl.fields), "Custom visual template created with extracted fields");
+                        assert(customTpl.fields.some((f) => f.key === "speaker"), "Template auto-extracts {{speaker}} token field");
+                        assertEqual(customTpl.hasTimer, true, "Custom template auto-detects timer element");
+
+                        ViewGfx.openDesigner(customTpl.id, stage);
+                        assert(!!stage.querySelector("#btnDesNewVisual"), "Designer mounts with + Visual button");
+                        assert(!!stage.querySelector('[data-des-addel="shape"]'), "Designer mounts Shape add tool");
+                        stage.querySelector('[data-des-addel="shape"]')?.click();
+                        const converted = GfxEngine.convertCustomTemplateToHtml(customTpl.id);
+                        assert(converted?.kind === "html", "convertCustomTemplateToHtml switches visual design to HTML/CSS mode");
+                        GfxEngine.updateCustomTemplate(customTpl.id, {
+                            html: `${converted.html || ""}<script>window.__xss = true;</script>`
+                        });
+                        const customCue = GfxEngine.addCue(customTpl.id, { fields: { speaker: "Alice" } });
+                        ViewGfx.setSelectedCueId(customCue.id);
+                        GfxEngine.previewCue(customCue.id);
+                        ViewGfx.openDesigner(customTpl.id, stage);
+                        assert(!!stage.querySelector("#txtDesHtml") && !!stage.querySelector("#txtDesCss"), "HTML & CSS designer editors render for converted template");
+                        const returnBtn = stage.querySelector("#btnGfxDesignerToggle");
+                        returnBtn?.click();
+                        assert(!stage.innerHTML.includes("<script>window.__xss"), "Custom template strips <script> tags during preview render");
+                        assert(stage.textContent.includes("Alice"), "Custom template interpolates {{speaker}} field");
+
+                        GfxEngine.deleteCue(customCue.id);
+                        GfxEngine.deleteCue(timerCue.id);
+                        GfxEngine.deleteCustomTemplate(customTpl.id);
+                        document.getElementById("gfxModalHost")?.remove();
+                    }
+                },
+                {
+                    name: "GFX Milestone 3: Switcher GFX Panel, Remote GFX Tab, Macro GFX Steps (XML pure) & Template Pack Import/Export",
+                    async fn() {
+                        resetFreshProfile("ATEM 2 M/E Constellation HD");
+                        if (typeof createDefaultGfxState === "function") state.gfx = createDefaultGfxState();
+                        GfxEngine.outAll();
+                        const stage = getStage();
+
+                        // 1. Switcher Console Broadcast GFX Panel
+                        ViewSwitcher.render(stage);
+                        stage.querySelector("#btnSwLayout")?.click();
+                        const gfxChk = stage.querySelector('[data-vis-blk="gfx"]');
+                        assert(!!gfxChk, "Switcher Customize Layout shows Broadcast GFX panel toggle");
+                        gfxChk.click();
+                        const gfxBlock = stage.querySelector('[data-block-id="gfx"]');
+                        assert(!!gfxBlock, "Switcher mounts Broadcast GFX panel");
+
+                        const takeBtn = gfxBlock.querySelector('[data-sw-gfx-take="cue_l3_1"]');
+                        assert(!!takeBtn, "Switcher GFX panel renders Take button for cue_l3_1");
+                        takeBtn.click();
+                        assertEqual(GfxEngine.getSlot("program", "main").state, "on", "Switcher GFX Take puts cue_l3_1 On Air");
+                        assertEqual(GfxEngine.getSlot("program", "main").onAirCueId, "cue_l3_1", "Program main slot tracks cue_l3_1");
+
+                        const timerTog = gfxBlock.querySelector('[data-sw-gfx-ttoggle="cue_timer_1"]');
+                        assert(!!timerTog, "Switcher GFX panel renders timer Start/Pause button for cue_timer_1");
+                        timerTog.click();
+                        assertEqual(GfxEngine.ensureGfxState().timers.cue_timer_1.running, true, "Switcher GFX panel starts speaker timer");
+                        GfxEngine.timerPause("cue_timer_1");
+
+                        ViewSwitcher.render(stage);
+                        stage.querySelector('[data-block-id="gfx"] [data-sw-gfx-outall]')?.click();
+                        assertEqual(GfxEngine.getSlot("program", "main").state, "off", "Switcher GFX OUT ALL clears live GFX");
+
+                        // 2. Touch Remote (remote.html) GFX Tab
+                        await GfxEngine.takeCue("cue_l3_1", { skipMediaPool: true });
+                        const summary = AtemBridge.buildStudioSummary();
+                        assert(summary.gfx && summary.gfx.cues.some(c => c.id === "cue_l3_1" && c.onAir && c.outputName), "Studio summary enriches GFX cues with outputName, summary & timer");
+
+                        const iframe = document.createElement("iframe");
+                        iframe.src = "remote.html";
+                        iframe.style.cssText = "position:fixed;left:-2000px;top:0;width:1024px;height:768px;border:0;";
+                        document.body.appendChild(iframe);
+                        try {
+                            await new Promise((resolve, reject) => {
+                                const t = setTimeout(() => reject(new Error("remote.html iframe load timeout")), 5000);
+                                iframe.onload = () => { clearTimeout(t); resolve(); };
+                                iframe.onerror = () => { clearTimeout(t); reject(new Error("remote.html iframe failed")); };
+                            });
+                            const rw = iframe.contentWindow;
+                            const rd = iframe.contentDocument;
+                            const emitted = [];
+                            rw.__ATEM_REMOTE_ON_ACTION__ = (a) => emitted.push(a);
+                            rw.__ATEM_REMOTE__.applyStudioState(summary);
+                            rw.__ATEM_REMOTE__.setTab("gfx");
+
+                            assert(!!rd.querySelector('#remTabs [data-tab="gfx"]'), "Touch Remote includes GFX navigation tab");
+                            assert(!!rd.querySelector('[data-rem-gfxcue="cue_timer_1"]'), "Remote GFX tab renders cue cards");
+                            const remMsgInp = rd.querySelector('[data-rem-gfx-msg="cue_timer_1"]');
+                            assert(!!remMsgInp, "Remote GFX tab renders speaker message draft field");
+                            remMsgInp.focus();
+                            remMsgInp.value = "Wrap Soon";
+                            remMsgInp.dispatchEvent(new rw.Event("input", { bubbles: true }));
+
+                            // Simulate 1Hz studioState timer update while user is actively typing in remote message input
+                            const tickSummary = JSON.parse(JSON.stringify(summary));
+                            const tCue = tickSummary.gfx.cues.find(c => c.id === "cue_timer_1");
+                            if (tCue?.timer) tCue.timer.display = "04:19";
+                            rw.__ATEM_REMOTE__.applyStudioState(tickSummary);
+                            assertEqual(rd.activeElement, remMsgInp, "1Hz studioState update preserves focus on remote message input");
+                            assertEqual(rd.querySelector('[data-rem-gfx-tdisp="cue_timer_1"]')?.textContent, "04:19", "1Hz studioState patches remote timer readout in place");
+
+                            rd.querySelector('[data-rem-gfx-msgpush="cue_timer_1"]')?.click();
+                            const lastMsgAct = emitted[emitted.length - 1];
+                            assertEqual(lastMsgAct?.type, "gfx.timerMessage", "Remote Push emits gfx.timerMessage action");
+                            assertEqual(lastMsgAct?.message, "Wrap Soon", "Remote gfx.timerMessage carries typed speaker text");
+
+                            rd.querySelector("#btnRemGfxOutAll")?.click();
+                            assertEqual(emitted[emitted.length - 1]?.type, "gfx.outAll", "Remote OUT ALL emits gfx.outAll");
+                        } finally {
+                            iframe.remove();
+                        }
+                        GfxEngine.outAll();
+
+                        // 3. Macro Integration & ATEM XML Purity
+                        MacroEngine.ensureMacroPool();
+                        const slot = 12;
+                        MacroEngine.createBlankMacro(slot, "GFX + Cam Macro");
+                        MacroEngine.insertPresetStep(slot, -1, "meProgram", { meIndex: 0, source: "input2" });
+                        MacroEngine.insertPresetStep(slot, 0, "gfxTake", { cueId: "cue_l3_1" });
+                        MacroEngine.insertPresetStep(slot, 1, "gfxTimerMessage", { cueId: "cue_timer_1", visible: true, message: "Time Up", replace: true });
+
+                        const mac = state.macros[slot];
+                        assertEqual(MacroEngine.classifyMacroImpact(mac).kind, "live", "GFX macro classifies as LIVE");
+                        assert(MacroEngine.getTouchedBuses(mac).includes("GFX"), "getTouchedBuses includes GFX");
+                        assert(MacroEngine.formatOpDescription(mac.ops[1]).includes("GFX Take"), "formatOpDescription formats GfxTake cleanly");
+
+                        const xmlOut = MacroEngine.compileMacrosXml([slot]);
+                        assert(xmlOut.includes("ProgramInput") && !xmlOut.includes("GfxTake") && !xmlOut.includes("GfxTimerMessage"), "compileMacrosXml strips studio GFX ops to preserve Blackmagic XML purity");
+
+                        // Sandbox playback must NOT touch live GFX slots
+                        GfxEngine.outAll();
+                        await MacroPlayer.playMacro(slot, { mode: "sandbox", speed: 0 });
+                        assertEqual(GfxEngine.getSlot("program", "main").state, "off", "Sandbox macro execution leaves live GFX untouched");
+                        MacroPlayer.restorePrePlayState();
+
+                        // Live playback executes GFX Take & Timer Message
+                        await MacroPlayer.playMacro(slot, { mode: "live", speed: 0 });
+                        assertEqual(GfxEngine.getSlot("program", "main").state, "on", "Live macro executes GfxTake onto Program slot");
+                        const macTimer = GfxEngine.ensureGfxState().timers.cue_timer_1;
+                        assert(macTimer.messageVisible && macTimer.liveMessage === "Time Up" && macTimer.messageReplace, "Live macro executes GfxTimerMessage onto speaker timer");
+                        GfxEngine.outAll();
+                        MacroEngine.deleteMacro(slot);
+
+                        // 4. Custom GFX Template Pack Import / Export
+                        const packSrc = GfxEngine.addCustomTemplate({
+                            name: "Exportable Bug",
+                            kind: "visual",
+                            elements: [
+                                { id: "e1", kind: "text", fieldKey: "tag", text: "{{tag}}", x: 5, y: 5, w: 20, h: 6 },
+                                { id: "e2", kind: "timer", x: 5, y: 12, w: 20, h: 8 }
+                            ]
+                        });
+                        const exportedPack = GfxEngine.exportCustomTemplatesJson(packSrc.id);
+                        assertEqual(exportedPack.format, "atem-prog-gfx-pack", "Exported pack has atem-prog-gfx-pack format header");
+                        assertEqual(exportedPack.templates.length, 1, "Exported single selected template cleanly");
+
+                        const importRes = GfxEngine.importCustomTemplatesJson(JSON.stringify(exportedPack));
+                        assert(importRes.ok && importRes.count === 1, "importCustomTemplatesJson imports exported pack JSON");
+                        const importedTpl = importRes.templates[0];
+                        assert(importedTpl.id !== packSrc.id, "Imported template gets collision-free ID");
+                        assertEqual(importedTpl.hasTimer, true, "Imported template retains auto-detected timer flag");
+                        assert(importedTpl.fields.some(f => f.key === "tag"), "Imported template retains extracted fields");
+
+                        ViewGfx.openDesigner(importedTpl.id, stage);
+                        assert(!!stage.querySelector("#btnDesExportPack") && !!stage.querySelector("#inpDesImportPack"), "Designer mounts Export & Import pack buttons");
+                        stage.querySelector("#btnGfxDesignerToggle")?.click();
+
+                        GfxEngine.deleteCustomTemplate(packSrc.id);
+                        GfxEngine.deleteCustomTemplate(importedTpl.id);
                     }
                 }
             ]

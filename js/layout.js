@@ -82,3 +82,90 @@ function ensureFrameBuffer(canvas) {
     }
 
 }
+
+function enhanceRangeInputs(root) {
+    if (!root || typeof root.querySelectorAll !== "function") return;
+    root.querySelectorAll(".field").forEach(field => {
+        const range = field.querySelector('input[type="range"]');
+        const label = field.querySelector("label");
+        if (!range || !label || range.dataset.roEnhanced === "1") return;
+        const readoutSpan = label.querySelector("span[data-ro], span.mono");
+        if (!readoutSpan) return;
+
+        range.dataset.roEnhanced = "1";
+        const rawText = (readoutSpan.textContent || "").trim();
+        const unitMatch = rawText.match(/(%|px|ms|fps|f)$/i);
+        const unit = unitMatch ? unitMatch[1] : "";
+        const maxVal = Number(range.max);
+        const minVal = Number(range.min);
+        const isScalePct = unit === "%" && Number.isFinite(maxVal) && maxVal <= 1;
+        const scaleFactor = isScalePct ? 100 : 1;
+
+        const formatDisplay = (rawVal) => {
+            const scaled = Number(rawVal) * scaleFactor;
+            if (!Number.isFinite(scaled)) return "0";
+            if (isScalePct) return String(Math.round(scaled));
+            const step = Number(range.step) || 1;
+            return step < 1 ? scaled.toFixed(step <= 0.05 ? 2 : 1) : String(Math.round(scaled));
+        };
+
+        const roAttr = readoutSpan.getAttribute("data-ro");
+        const wrap = document.createElement("span");
+        wrap.className = "ro-edit-wrap";
+
+        const numInp = document.createElement("input");
+        numInp.type = "text";
+        numInp.inputMode = "decimal";
+        numInp.className = "ro-num-input mono";
+        if (roAttr) numInp.setAttribute("data-ro", roAttr);
+        numInp.value = formatDisplay(range.value);
+        numInp.title = "Type exact numeric value and press Enter";
+        wrap.appendChild(numInp);
+
+        if (unit) {
+            const unitEl = document.createElement("span");
+            unitEl.className = "ro-unit";
+            unitEl.textContent = unit;
+            wrap.appendChild(unitEl);
+        }
+
+        readoutSpan.replaceWith(wrap);
+
+        const commitTypedValue = () => {
+            const cleaned = numInp.value.replace(/[^\d.\-+]/g, "");
+            const parsed = parseFloat(cleaned);
+            if (!Number.isFinite(parsed)) {
+                numInp.value = formatDisplay(range.value);
+                return;
+            }
+            let target = parsed / scaleFactor;
+            if (Number.isFinite(minVal)) target = Math.max(minVal, target);
+            if (Number.isFinite(maxVal)) target = Math.min(maxVal, target);
+            range.value = String(target);
+            numInp.value = formatDisplay(target);
+            range.dispatchEvent(new Event("input", { bubbles: true }));
+            range.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+
+        numInp.addEventListener("focus", () => numInp.select());
+        numInp.addEventListener("change", commitTypedValue);
+        numInp.addEventListener("keydown", (e) => {
+            e.stopPropagation();
+            if (e.key === "Enter") {
+                commitTypedValue();
+                numInp.blur();
+            } else if (e.key === "Escape") {
+                numInp.value = formatDisplay(range.value);
+                numInp.blur();
+            }
+        });
+        range.addEventListener("input", () => {
+            if (document.activeElement !== numInp) {
+                numInp.value = formatDisplay(range.value);
+            }
+        });
+        range.addEventListener("pointerup", () => {
+            setTimeout(() => { if (document.activeElement === range) range.blur(); }, 0);
+        });
+    });
+}

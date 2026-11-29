@@ -8,6 +8,7 @@
 
 const MacroPlayer = (() => {
     let isPlaying = false;
+    let isRunningInSandbox = false;
     let abortPlayback = false;
     let sandboxState = null;
     let sandboxMacroSlot = -1;
@@ -38,9 +39,12 @@ const MacroPlayer = (() => {
         if (!sandboxState) return fn();
         const realState = state;
         state = sandboxState;
+        const prevFlag = isRunningInSandbox;
+        isRunningInSandbox = true;
         try {
             return fn();
         } finally {
+            isRunningInSandbox = prevFlag;
             state = realState;
         }
     }
@@ -236,6 +240,7 @@ const MacroPlayer = (() => {
         restorePrePlayState: resetPreviewToLiveState,
         runInSandbox,
         get isPlaying() { return isPlaying; },
+        get isSandboxExecuting() { return isRunningInSandbox; },
         get hasBackup() { return sandboxState !== null; },
         get cursor() { return sandboxCursor; }
     };

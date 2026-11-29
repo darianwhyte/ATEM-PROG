@@ -1,0 +1,1442 @@
+// =========================================================================
+// BROADCAST GFX ENGINE (js/gfx/engine.js)
+// Manages GFX modes (ATEM MP Static vs Webpage Dynamic), separable named
+// outputs, per-output layer slots, Data Lists, timers, and Live JSON feeds.
+// =========================================================================
+
+import {
+    GFX_TEMPLATES,
+    getBuiltinTemplate,
+    getAllTemplates,
+    parseDurationToSec,
+    parseTimeOfDayTodayMs,
+    computeGapSec,
+    computeTimerState,
+    extractTemplateFields,
+    convertVisualTemplateToHtml,
+    normalizeCueTransform,
+    resolveCueFields,
+    renderCueHtml
+} from "./templates.js";
+import {
+    getScratchSlotPair,
+    saveCueToMediaPoolSlot,
+    pushCuePathA,
+    clearPathA,
+    bakeCueListToMediaPool,
+    bakeAllCuesToMediaPool
+} from "./rasterizer.js";
+import {
+    broadcastGfxState,
+    openLiveOutputWindow,
+    openFillAndKeyPair,
+    getLiveOutputUrl
+} from "./live-transport.js";
+
+const _listeners = new Set();
+const _autoOutTimers = new Map();
+const _cycleCounters = new Map();
+let _tickInterval = null;
+let _pollTimer = null;
+let _seq = 0;
+
+function ensureGfxState() {
+    if (!state.gfx || typeof state.gfx !== "object") {
+        state.gfx = typeof createDefaultGfxState === "function"
+            ? createDefaultGfxState()
+            : { theme: {}, output: {}, outputs: [], channels: [], liveSlots: {}, cues: [], customTemplates: [], timers: {}, dataFeed: { data: {} } };
+    }
+    state.gfx.theme ??= {};
+    state.gfx.output ??= {
+        mode: "webpage",
+        assignedMPs: [0],
+        mediaPlayerIndex: 0,
+        swapStrategy: "fadeSwap",
+        fadeOutDurationMs: 1000,
+        swapHoldMs: 120,
+        pingPongSlots: [18, 19],
+        autoDskIndex: 0,
+        autoDskMode: "auto",
+        liveBgMode: "transparent",
+        autoPushHardware: true
+    };
+    if (!state.gfx.output.mode) {
+        state.gfx.output.mode = state.gfx.output.activePath === "mediaPool" ? "atemMp" : "webpage";
+    }
+    if (!Array.isArray(state.gfx.output.assignedMPs) || !state.gfx.output.assignedMPs.length) {
+        state.gfx.output.assignedMPs = [Number(state.gfx.output.mediaPlayerIndex) || 0];
+    }
+    if (!Array.isArray(state.gfx.outputs) || !state.gfx.outputs.length) {
+        state.gfx.outputs = [
+            { id: "program", name: "Program GFX", bgMode: "transparent", fillInput: "", keyInput: "", autoKeyTarget: "none" },
+            { id: "foldback", name: "Stage Foldback", bgMode: "lumaBlack", fillInput: "", keyInput: "", autoKeyTarget: "none" }
+        ];
+    }
+    if (!Array.isArray(state.gfx.channels) || !state.gfx.channels.length) {
+        state.gfx.channels = [
+            { id: "main", name: "Main / L3", onAirCueId: null, previewCueId: null, state: "off", revision: 0 },
+            { id: "bug", name: "Corner Bug", onAirCueId: null, previewCueId: null, state: "off", revision: 0 },
+            { id: "ticker", name: "Ticker / Bar", onAirCueId: null, previewCueId: null, state: "off", revision: 0 }
+        ];
+    }
+    if (!state.gfx.liveSlots || typeof state.gfx.liveSlots !== "object") {
+        state.gfx.liveSlots = {};
+    }
+    if (!Array.isArray(state.gfx.cues)) state.gfx.cues = [];
+    const defaultOutId = state.gfx.outputs[0]?.id || "program";
+    state.gfx.cues.forEach(c => {
+        if (c && !c.outputId) c.outputId = defaultOutId;
+    });
+    if (!Array.isArray(state.gfx.customTemplates)) state.gfx.customTemplates = [];
+    if (!state.gfx.timers || typeof state.gfx.timers !== "object") state.gfx.timers = {};
+    if (!state.gfx.dataFeed || typeof state.gfx.dataFeed !== "object") {
+        state.gfx.dataFeed = { url: "", pollMs: 3000, enabled: false, data: {}, lastUpdated: 0, lastError: "" };
+    }
+    return state.gfx;
+}
+
+function getOutputMode() {
+    const raw = ensureGfxState().output.mode;
+    return raw === "atemMp" ? "atemMp" : "webpage";
+}
+
+function getOutputs() {
+    return ensureGfxState().outputs;
+}
+
+function getOutput(outputId) {
+    const list = getOutputs();
+    return list.find(o => o.id === outputId) || list[0] || null;
+}
+
+function getSlotKey(outputId, channelId) {
+    return `${outputId || "program"}:${channelId || "main"}`;
+}
+
+function getSlot(outputId, channelId) {
+    const g = ensureGfxState();
+    const outId = getOutput(outputId)?.id || "program";
+    const chId = (g.channels.find(c => c.id === channelId)?.id) || "main";
+    const key = getSlotKey(outId, chId);
+    if (!g.liveSlots[key]) {
+        const legacyCh = outId === "program" ? g.channels.find(c => c.id === chId) : null;
+        g.liveSlots[key] = {
+            outputId: outId,
+            channelId: chId,
+            onAirCueId: legacyCh?.onAirCueId || null,
+            previewCueId: legacyCh?.previewCueId || null,
+            state: legacyCh?.state || "off",
+            revision: legacyCh?.revision || 0
+        };
+    }
+    return g.liveSlots[key];
+}
+
+function syncLegacyChannelMirror(slot) {
+    if (!slot || slot.outputId !== "program") return;
+    const ch = ensureGfxState().channels.find(c => c.id === slot.channelId);
+    if (!ch) return;
+    ch.onAirCueId = slot.onAirCueId;
+    ch.previewCueId = slot.previewCueId;
+    ch.state = slot.state;
+    ch.revision = slot.revision;
+}
+
+function getOutputSlots(outputId) {
+    const g = ensureGfxState();
+    const outId = getOutput(outputId)?.id || "program";
+    return g.channels.map(ch => getSlot(outId, ch.id));
+}
+
+function getTemplate(templateId) {
+    const g = ensureGfxState();
+    return g.customTemplates.find(t => t.id === templateId) || getBuiltinTemplate(templateId);
+}
+
+function getCue(cueId) {
+    return ensureGfxState().cues.find(c => c.id === cueId) || null;
+}
+
+function getChannel(channelId, outputId = "program") {
+    return getSlot(outputId, channelId);
+}
+
+function getSnapshot(updateHint = null) {
+    const g = ensureGfxState();
+    const liveSlotsCopy = {};
+    g.outputs.forEach(o => {
+        g.channels.forEach(ch => {
+            const s = getSlot(o.id, ch.id);
+            liveSlotsCopy[getSlotKey(o.id, ch.id)] = { ...s };
+        });
+    });
+    return {
+        seq: ++_seq,
+        ts: Date.now(),
+        theme: { ...g.theme },
+        outputs: g.outputs.map(o => ({ ...o })),
+        channels: g.channels.map(c => ({ ...c })),
+        liveSlots: liveSlotsCopy,
+        cues: g.cues.map(c => ({
+            ...c,
+            fields: { ...(c.fields || {}) },
+            fieldBindings: { ...(c.fieldBindings || {}) },
+            overrides: { ...(c.overrides || {}) },
+            items: Array.isArray(c.items) ? c.items.map(it => ({ ...it })) : []
+        })),
+        customTemplates: g.customTemplates,
+        timers: g.timers,
+        dataFeed: { data: { ...(g.dataFeed?.data || {}) } },
+        updateHint
+    };
+}
+
+function notify({ reason = "gfx", persist = true, broadcast = true, updateHint = null } = {}) {
+    const snap = broadcast ? getSnapshot(updateHint) : null;
+    if (broadcast && snap) broadcastGfxState(snap);
+
+    _listeners.forEach(fn => {
+        try { fn({ reason, updateHint, snapshot: snap }); } catch (err) { console.error(err); }
+    });
+
+    if (persist) {
+        if (typeof HistoryManager !== "undefined" && reason !== "gfxTick" && reason !== "gfxTimerDraft") {
+            HistoryManager.scheduleCommit?.();
+        }
+        if (typeof StateStorage !== "undefined" && reason !== "gfxTick") {
+            StateStorage.scheduleSave();
+        }
+    }
+    if (reason !== "gfxTimerDraft" && typeof AtemBridge !== "undefined") {
+        AtemBridge.publishStudioStateNow?.();
+    }
+    if (typeof AppUI !== "undefined") {
+        if (reason === "gfxTick") AppUI.renderLiveTick?.();
+        else if (reason !== "gfxTimerDraft") AppUI.refresh?.(reason);
+    }
+}
+
+function broadcastCurrentState() {
+    broadcastGfxState(getSnapshot());
+}
+
+function subscribe(fn) {
+    if (typeof fn !== "function") return () => {};
+    _listeners.add(fn);
+    return () => _listeners.delete(fn);
+}
+
+// =========================================================================
+// SEPARABLE WEBPAGE OUTPUTS & ATEM HARDWARE CONTROL PANEL ROUTING
+// =========================================================================
+function addOutput(name = "", opts = {}) {
+    const g = ensureGfxState();
+    const label = String(name || `GFX Output ${g.outputs.length + 1}`).trim();
+    const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "out";
+    let id = slug;
+    if (g.outputs.some(o => o.id === id)) {
+        id = `${slug}_${Math.random().toString(36).slice(2, 5)}`;
+    }
+    const outObj = {
+        id,
+        name: label,
+        bgMode: opts.bgMode || "transparent",
+        fillInput: opts.fillInput || "",
+        keyInput: opts.keyInput || "",
+        autoKeyTarget: opts.autoKeyTarget || "none"
+    };
+    g.outputs.push(outObj);
+    notify({ reason: "gfxOutputTarget", broadcast: true });
+    return outObj;
+}
+
+function updateOutputTarget(outputId, patch = {}) {
+    const out = getOutput(outputId);
+    if (!out) return null;
+    Object.assign(out, patch);
+    notify({ reason: "gfxOutputTarget", broadcast: true });
+    return out;
+}
+
+function deleteOutput(outputId) {
+    const g = ensureGfxState();
+    if (g.outputs.length <= 1) return false;
+    const idx = g.outputs.findIndex(o => o.id === outputId);
+    if (idx < 0) return false;
+    g.outputs.splice(idx, 1);
+    const fallbackId = g.outputs[0].id;
+    g.cues.forEach(c => {
+        if (c.outputId === outputId) c.outputId = fallbackId;
+    });
+    Object.keys(g.liveSlots).forEach(k => {
+        if (k.startsWith(`${outputId}:`)) delete g.liveSlots[k];
+    });
+    notify({ reason: "gfxOutputTarget", broadcast: true });
+    return true;
+}
+
+function syncOutputAtemTarget(outObj, turnOn) {
+    if (!outObj || !outObj.autoKeyTarget || outObj.autoKeyTarget === "none") return false;
+    if (!outObj.fillInput || typeof SwitcherEngine === "undefined") return false;
+
+    const target = String(outObj.autoKeyTarget);
+    const fill = outObj.fillInput;
+    const key = outObj.keyInput || fill;
+
+    // Only turn ATEM keyer OFF when all channels on this output are idle
+    if (!turnOn && getOutputSlots(outObj.id).some(s => s.state === "on" && s.onAirCueId)) {
+        return false;
+    }
+
+    const dskMatch = target.match(/^dsk:(\d+)$/);
+    if (dskMatch) {
+        const dskIdx = Number(dskMatch[1]);
+        const dsk = typeof getDSK === "function" ? getDSK(dskIdx) : null;
+        if (!dsk) return false;
+        if (turnOn) {
+            SwitcherEngine.setDSKFill?.(dskIdx, fill);
+            SwitcherEngine.setDSKKey?.(dskIdx, key);
+            if (!dsk.enabled) SwitcherEngine.setDSKEnabled?.(dskIdx, true);
+        } else if (dsk.enabled) {
+            SwitcherEngine.setDSKEnabled?.(dskIdx, false);
+        }
+        return true;
+    }
+
+    const uskMatch = target.match(/^me(\d+):usk:(\d+)$/);
+    if (uskMatch) {
+        const meIdx = Number(uskMatch[1]);
+        const uskIdx = Number(uskMatch[2]);
+        const ws = state?.workspaces?.find(w => w.type === "me" && w.resourceId === meIdx);
+        const usk = ws?.data?.usk?.[uskIdx];
+        if (!ws || !usk) return false;
+        if (turnOn) {
+            SwitcherEngine.setLayerSource?.(ws, uskIdx, fill, "usk");
+            if (outObj.keyInput && usk.keyType === "linear") {
+                SwitcherEngine.setLinearSetting?.(ws, uskIdx, "keySource", outObj.keyInput);
+            }
+            if (!usk.enabled) SwitcherEngine.setLayerEnabled?.(ws, uskIdx, true, "usk", true);
+        } else if (usk.enabled) {
+            SwitcherEngine.setLayerEnabled?.(ws, uskIdx, false, "usk", true);
+        }
+        return true;
+    }
+
+    const auxMatch = target.match(/^aux:(\d+)$/);
+    if (auxMatch && turnOn) {
+        SwitcherEngine.setAuxSource?.(Number(auxMatch[1]), fill);
+        return true;
+    }
+    return false;
+}
+
+// =========================================================================
+// CUE CRUD & DATA LIST MANAGEMENT
+// =========================================================================
+function addCue(templateId = "lower-third-clean", opts = {}) {
+    const g = ensureGfxState();
+    const tpl = getTemplate(templateId);
+    const id = `cue_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const defaultOutId = opts.outputId || g.outputs[0]?.id || "program";
+    const cue = {
+        id,
+        name: opts.name || tpl.name,
+        templateId: tpl.id,
+        outputId: getOutput(defaultOutId)?.id || "program",
+        channelId: opts.channelId || tpl.defaultChannel || "main",
+        updateMode: opts.updateMode || tpl.defaultUpdateMode || "full",
+        animIn: opts.animIn || tpl.defaultAnimIn || "fade",
+        animOut: opts.animOut || tpl.defaultAnimOut || "fade",
+        autoOutSec: Number(opts.autoOutSec) || 0,
+        cycleSec: Number(opts.cycleSec) || 0,
+        fields: { ...(tpl.defaults || {}), ...(opts.fields || {}) },
+        fieldBindings: { ...(opts.fieldBindings || {}) },
+        overrides: { ...(opts.overrides || {}) },
+        items: Array.isArray(opts.items) ? opts.items.map(i => ({ ...i })) : [],
+        activeItemIndex: 0,
+        bakedSlotId: null
+    };
+    g.cues.push(cue);
+    if (tpl.hasTimer) {
+        const dur = parseDurationToSec(cue.fields.durationSec ?? 300) || 300;
+        g.timers[id] = { mode: "countdown", durationSec: dur, remainingSec: dur, running: false, startedAt: null };
+    }
+    notify({ reason: "gfxCueAdd" });
+    return cue;
+}
+
+function updateCue(cueId, patch = {}) {
+    const cue = getCue(cueId);
+    if (!cue) return null;
+    const prevOut = cue.outputId || "program";
+    const prevCh = cue.channelId || "main";
+    Object.assign(cue, patch);
+    cue.bakedSlotId = null;
+
+    // Clear previous live slot if cue moved to another output or channel
+    if (prevOut !== cue.outputId || prevCh !== cue.channelId) {
+        const prevSlot = getSlot(prevOut, prevCh);
+        if (prevSlot.onAirCueId === cueId) {
+            prevSlot.onAirCueId = null;
+            prevSlot.state = "off";
+            syncLegacyChannelMirror(prevSlot);
+        }
+    }
+
+    const slot = getSlot(cue.outputId, cue.channelId);
+    const isLive = slot?.state === "on" && slot.onAirCueId === cueId;
+    notify({
+        reason: "gfxCueUpdate",
+        broadcast: isLive,
+        updateHint: isLive ? { outputId: cue.outputId, channelId: cue.channelId, mode: cue.updateMode || "partial" } : null
+    });
+    return cue;
+}
+
+function deleteCue(cueId) {
+    const g = ensureGfxState();
+    const idx = g.cues.findIndex(c => c.id === cueId);
+    if (idx < 0) return false;
+    g.outputs.forEach(o => {
+        g.channels.forEach(ch => {
+            const slot = getSlot(o.id, ch.id);
+            if (slot.onAirCueId === cueId) { slot.onAirCueId = null; slot.state = "off"; }
+            if (slot.previewCueId === cueId) slot.previewCueId = null;
+            syncLegacyChannelMirror(slot);
+        });
+    });
+    delete g.timers[cueId];
+    g.cues.splice(idx, 1);
+    notify({ reason: "gfxCueDelete" });
+    return true;
+}
+
+function duplicateCue(cueId) {
+    const src = getCue(cueId);
+    if (!src) return null;
+    return addCue(src.templateId, {
+        ...JSON.parse(JSON.stringify(src)),
+        name: `${src.name} (Copy)`,
+        bakedSlotId: null
+    });
+}
+
+function moveCue(cueId, delta) {
+    const g = ensureGfxState();
+    const idx = g.cues.findIndex(c => c.id === cueId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= g.cues.length) return false;
+    const [item] = g.cues.splice(idx, 1);
+    g.cues.splice(nextIdx, 0, item);
+    notify({ reason: "gfxCueReorder", broadcast: false });
+    return true;
+}
+
+function addCueItem(cueId, row = {}) {
+    const cue = getCue(cueId);
+    if (!cue) return null;
+    const tpl = getTemplate(cue.templateId);
+    if (!Array.isArray(cue.items)) cue.items = [];
+    const newRow = {};
+    (tpl.listFields || []).forEach(lf => {
+        newRow[lf.key] = row[lf.key] !== undefined ? row[lf.key] : (cue.fields?.[lf.key] ?? "");
+    });
+    Object.assign(newRow, row);
+    cue.items.push(newRow);
+    notify({ reason: "gfxListAdd", broadcast: false });
+    return newRow;
+}
+
+function updateCueItem(cueId, itemIdx, patch = {}) {
+    const cue = getCue(cueId);
+    const item = cue?.items?.[itemIdx];
+    if (!item) return null;
+    Object.assign(item, patch);
+    delete item.bakedSlotId;
+    const slot = getSlot(cue.outputId, cue.channelId);
+    const isLive = slot?.state === "on" && slot?.onAirCueId === cueId && cue.activeItemIndex === itemIdx;
+    notify({
+        reason: "gfxListUpdate",
+        broadcast: isLive,
+        updateHint: isLive ? { outputId: cue.outputId, channelId: cue.channelId, mode: cue.updateMode || "partial" } : null
+    });
+    return item;
+}
+
+function deleteCueItem(cueId, itemIdx) {
+    const cue = getCue(cueId);
+    if (!cue || !Array.isArray(cue.items) || itemIdx < 0 || itemIdx >= cue.items.length) return false;
+    cue.items.splice(itemIdx, 1);
+    if (cue.activeItemIndex >= cue.items.length) cue.activeItemIndex = Math.max(0, cue.items.length - 1);
+    notify({ reason: "gfxListDelete", broadcast: false });
+    return true;
+}
+
+function parseDelimitedLine(line) {
+    if (line.includes("|")) return line.split("|").map(s => s.trim());
+    const out = [];
+    let cur = "", inQ = false;
+    for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') { inQ = !inQ; continue; }
+        if (ch === "," && !inQ) { out.push(cur.trim()); cur = ""; continue; }
+        cur += ch;
+    }
+    out.push(cur.trim());
+    return out;
+}
+
+function importCueItemsFromText(cueId, rawText, { replace = false } = {}) {
+    const cue = getCue(cueId);
+    if (!cue) return 0;
+    const tpl = getTemplate(cue.templateId);
+    const fields = tpl.listFields || [{ key: "title" }, { key: "subtitle" }];
+    const lines = String(rawText || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    if (!lines.length) return 0;
+
+    const parsed = lines.map(line => {
+        const parts = parseDelimitedLine(line);
+        const row = {};
+        fields.forEach((lf, idx) => {
+            let val = parts[idx] ?? "";
+            if (lf.key === "durationSec") val = parseDurationToSec(val || 300);
+            row[lf.key] = val;
+        });
+        return row;
+    });
+
+    cue.items = replace ? parsed : [...(cue.items || []), ...parsed];
+    if (cue.activeItemIndex >= cue.items.length) cue.activeItemIndex = 0;
+    notify({ reason: "gfxListImport", broadcast: false });
+    return parsed.length;
+}
+
+function syncTimerFromRowIfNeeded(cue, row) {
+    const g = ensureGfxState();
+    const tpl = getTemplate(cue.templateId);
+    if (!tpl.hasTimer || !row) return;
+    const cur = _ensureTimer(cue.id);
+    let dur = cur.durationSec;
+    if (row.startTime && row.endTime) {
+        const gap = computeGapSec(row.startTime, row.endTime);
+        if (gap > 0) dur = gap;
+        cur.startTime = row.startTime;
+        cur.endTime = row.endTime;
+    } else if (row.duration !== undefined && String(row.duration).trim() !== "") {
+        dur = Math.max(0, parseDurationToSec(row.duration));
+    } else if (row.durationSec !== undefined) {
+        dur = Math.max(0, parseDurationToSec(row.durationSec));
+    }
+    g.timers[cue.id] = {
+        ...cur,
+        durationSec: dur,
+        remainingSec: dur,
+        remainingAtStart: dur,
+        elapsedBaseSec: 0,
+        startedAt: cur.running ? Date.now() : null
+    };
+}
+
+async function selectCueItem(cueId, itemIdx, { takeIfLive = true } = {}) {
+    const cue = getCue(cueId);
+    if (!cue || !Array.isArray(cue.items) || !cue.items.length) return false;
+    const clamped = ((itemIdx % cue.items.length) + cue.items.length) % cue.items.length;
+    cue.activeItemIndex = clamped;
+    syncTimerFromRowIfNeeded(cue, cue.items[clamped]);
+
+    const slot = getSlot(cue.outputId, cue.channelId);
+    const isLive = slot?.state === "on" && slot.onAirCueId === cueId;
+    if (isLive && takeIfLive) {
+        return takeCue(cueId, { forceMode: cue.updateMode || getTemplate(cue.templateId).defaultUpdateMode });
+    }
+    notify({ reason: "gfxListSelect", broadcast: false });
+    return true;
+}
+
+function stepCueItem(cueId, delta = 1, opts = { takeIfLive: true }) {
+    const cue = getCue(cueId);
+    if (!cue || !Array.isArray(cue.items) || !cue.items.length) return false;
+    return selectCueItem(cueId, (cue.activeItemIndex || 0) + delta, opts);
+}
+
+// =========================================================================
+// CHANNEL TAKES, PARTIAL/FULL REFRESH & MODE DISPATCH (ATEM MP vs WEBPAGE)
+// =========================================================================
+function clearAutoOut(slotKey) {
+    const t = _autoOutTimers.get(slotKey);
+    if (t) { clearTimeout(t); _autoOutTimers.delete(slotKey); }
+}
+
+function previewCue(cueId) {
+    const cue = getCue(cueId);
+    if (!cue) return false;
+    const slot = getSlot(cue.outputId, cue.channelId);
+    if (!slot) return false;
+    slot.previewCueId = cueId;
+    syncLegacyChannelMirror(slot);
+    notify({ reason: "gfxPreview", broadcast: false });
+    return true;
+}
+
+async function takeCue(cueId, opts = {}) {
+    const g = ensureGfxState();
+    const cue = getCue(cueId);
+    if (!cue) return false;
+    const tpl = getTemplate(cue.templateId);
+    const outObj = getOutput(cue.outputId);
+    const slot = getSlot(outObj.id, cue.channelId);
+    if (!slot) return false;
+
+    const slotKey = getSlotKey(slot.outputId, slot.channelId);
+    const wasSameCue = slot.state === "on" && slot.onAirCueId === cueId;
+    const updateMode = opts.forceMode || cue.updateMode || tpl.defaultUpdateMode || "full";
+    slot.onAirCueId = cueId;
+    slot.state = "on";
+    slot.revision = (slot.revision || 0) + 1;
+    syncLegacyChannelMirror(slot);
+
+    clearAutoOut(slotKey);
+    if (Number(cue.autoOutSec) > 0) {
+        _autoOutTimers.set(slotKey, setTimeout(() => {
+            _autoOutTimers.delete(slotKey);
+            outSlot(slot.outputId, slot.channelId);
+        }, Number(cue.autoOutSec) * 1000));
+    }
+
+    if (Number(cue.cycleSec) > 0 && Array.isArray(cue.items) && cue.items.length > 1) {
+        _ensureTickLoop();
+    }
+
+    const mode = opts.modeOverride || (opts.pathOverride === "mediaPool" ? "atemMp" : getOutputMode());
+    const useAtemMp = mode === "atemMp";
+    const useWebpage = mode === "webpage";
+
+    notify({
+        reason: "gfxTake",
+        broadcast: useWebpage,
+        updateHint: { outputId: slot.outputId, channelId: slot.channelId, mode: wasSameCue ? updateMode : "full" }
+    });
+
+    if (useWebpage) {
+        syncOutputAtemTarget(outObj, true);
+    }
+
+    if (useAtemMp && !opts.skipMediaPool) {
+        await pushCuePathA(
+            cue,
+            g.theme,
+            { timer: g.timers[cue.id] || null, nowMs: Date.now(), dataFeedData: g.dataFeed?.data || {}, customTemplates: g.customTemplates },
+            g.output
+        );
+    }
+    return true;
+}
+
+function outSlot(outputId, channelId) {
+    const g = ensureGfxState();
+    const outObj = getOutput(outputId);
+    const slot = getSlot(outObj?.id || "program", channelId);
+    if (!slot) return false;
+    clearAutoOut(getSlotKey(slot.outputId, slot.channelId));
+    slot.state = "off";
+    slot.onAirCueId = null;
+    slot.revision = (slot.revision || 0) + 1;
+    syncLegacyChannelMirror(slot);
+
+    const mode = getOutputMode();
+    notify({
+        reason: "gfxOut",
+        broadcast: mode === "webpage",
+        updateHint: { outputId: slot.outputId, channelId: slot.channelId, mode: "full" }
+    });
+    if (mode === "webpage") {
+        syncOutputAtemTarget(outObj, false);
+    } else if (slot.channelId === "main") {
+        clearPathA(g.output);
+    }
+    return true;
+}
+
+function outChannel(channelId, outputId = "program") {
+    return outSlot(outputId, channelId);
+}
+
+function outOutput(outputId) {
+    const g = ensureGfxState();
+    const outObj = getOutput(outputId);
+    if (!outObj) return false;
+    g.channels.forEach(ch => {
+        const slot = getSlot(outObj.id, ch.id);
+        clearAutoOut(getSlotKey(outObj.id, ch.id));
+        slot.state = "off";
+        slot.onAirCueId = null;
+        slot.revision = (slot.revision || 0) + 1;
+        syncLegacyChannelMirror(slot);
+    });
+    const mode = getOutputMode();
+    notify({
+        reason: "gfxOut",
+        broadcast: mode === "webpage",
+        updateHint: { outputId: outObj.id, mode: "full" }
+    });
+    if (mode === "webpage") syncOutputAtemTarget(outObj, false);
+    else clearPathA(g.output);
+    return true;
+}
+
+function outAll() {
+    const g = ensureGfxState();
+    g.outputs.forEach(outObj => {
+        g.channels.forEach(ch => {
+            const slot = getSlot(outObj.id, ch.id);
+            clearAutoOut(getSlotKey(outObj.id, ch.id));
+            slot.state = "off";
+            slot.onAirCueId = null;
+            slot.revision = (slot.revision || 0) + 1;
+            syncLegacyChannelMirror(slot);
+        });
+    });
+    const mode = getOutputMode();
+    notify({ reason: "gfxOutAll", broadcast: mode === "webpage" });
+    if (mode === "webpage") {
+        g.outputs.forEach(outObj => syncOutputAtemTarget(outObj, false));
+    } else {
+        clearPathA(g.output);
+    }
+    return true;
+}
+
+function nextCue(channelId = "main", outputId = "program") {
+    const g = ensureGfxState();
+    const outId = getOutput(outputId)?.id || "program";
+    const slot = getSlot(outId, channelId);
+    const list = g.cues.filter(c => (c.outputId || "program") === outId && c.channelId === (slot?.channelId || channelId));
+    if (!list.length) return false;
+    const curId = slot?.onAirCueId || slot?.previewCueId;
+    const idx = list.findIndex(c => c.id === curId);
+    const next = list[(idx + 1) % list.length];
+    return takeCue(next.id);
+}
+
+function setCueField(cueId, key, val) {
+    const cue = getCue(cueId);
+    if (!cue || !key) return false;
+    cue.fields ??= {};
+    cue.fields[key] = val;
+    cue.bakedSlotId = null;
+
+    // Also update the active row if key belongs to this template's Data List
+    const activeItem = cue.items?.[cue.activeItemIndex || 0];
+    if (activeItem && Object.prototype.hasOwnProperty.call(activeItem, key)) {
+        activeItem[key] = val;
+        delete activeItem.bakedSlotId;
+    }
+
+    const slot = getSlot(cue.outputId, cue.channelId);
+    const isLive = slot?.state === "on" && slot.onAirCueId === cueId;
+    const tpl = getTemplate(cue.templateId);
+    const mode = cue.updateMode || tpl.defaultUpdateMode || "partial";
+
+    notify({
+        reason: "gfxField",
+        broadcast: isLive && getOutputMode() === "webpage",
+        updateHint: isLive ? { outputId: slot.outputId, channelId: slot.channelId, mode } : null
+    });
+    return true;
+}
+
+function setCueFieldBinding(cueId, fieldKey, jsonPath) {
+    const cue = getCue(cueId);
+    if (!cue || !fieldKey) return false;
+    cue.fieldBindings ??= {};
+    if (jsonPath) cue.fieldBindings[fieldKey] = String(jsonPath).trim();
+    else delete cue.fieldBindings[fieldKey];
+
+    const slot = getSlot(cue.outputId, cue.channelId);
+    const isLive = slot?.state === "on" && slot.onAirCueId === cueId;
+    notify({
+        reason: "gfxBinding",
+        broadcast: isLive && getOutputMode() === "webpage",
+        updateHint: isLive ? { outputId: slot.outputId, channelId: slot.channelId, mode: "partial" } : null
+    });
+    return true;
+}
+
+function setCueTransform(cueId, patch = {}) {
+    const cue = getCue(cueId);
+    if (!cue) return null;
+    const cur = normalizeCueTransform(cue.transform);
+    const hasExplicitXY = (patch.x !== undefined && Number(patch.x) !== 0) || (patch.y !== undefined && Number(patch.y) !== 0);
+
+    let nextMode = cur.mode;
+    if (patch.mode === "freeform" || patch.mode === "preset") {
+        nextMode = patch.mode;
+    } else if (patch.preset !== undefined && !hasExplicitXY) {
+        nextMode = "preset";
+    } else if (hasExplicitXY) {
+        nextMode = "freeform";
+    }
+
+    const next = normalizeCueTransform({
+        mode: nextMode,
+        preset: patch.preset !== undefined ? patch.preset : cur.preset,
+        x: nextMode === "preset" ? 0 : (patch.x !== undefined ? patch.x : cur.x),
+        y: nextMode === "preset" ? 0 : (patch.y !== undefined ? patch.y : cur.y),
+        scale: patch.scale !== undefined ? patch.scale : cur.scale
+    });
+    cue.transform = next;
+    cue.bakedSlotId = null;
+
+    const slot = getSlot(cue.outputId, cue.channelId);
+    const isLive = slot?.state === "on" && slot.onAirCueId === cueId;
+    notify({
+        reason: "gfxTransform",
+        broadcast: isLive && getOutputMode() === "webpage",
+        updateHint: isLive ? { outputId: slot.outputId, channelId: slot.channelId, mode: "partial" } : null
+    });
+    return next;
+}
+
+function resetCueTransform(cueId) {
+    return setCueTransform(cueId, { mode: "preset", preset: "default", x: 0, y: 0, scale: 1 });
+}
+
+// =========================================================================
+// CUSTOM VISUAL & HTML/CSS TEMPLATE CRUD
+// =========================================================================
+function addCustomTemplate(opts = {}) {
+    const g = ensureGfxState();
+    const kind = opts.kind === "html" ? "html" : "visual";
+    const id = `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    const defaultElements = [
+        { id: "el_bg", kind: "shape", shapeType: "rect", x: 5, y: 74, w: 46, h: 16, bg: "var(--gfx-surface)", radius: 10, borderWidth: 1, borderColor: "rgba(255,255,255,0.14)", opacity: 0.94 },
+        { id: "el_bar", kind: "shape", shapeType: "rect", x: 5, y: 74, w: 1, h: 16, bg: "var(--gfx-primary)", radius: 2 },
+        { id: "el_title", kind: "text", fieldKey: "title", text: "{{title}}", x: 8, y: 76, w: 41, h: 7, color: "var(--gfx-text)", fontSize: 38, fontWeight: 800, textAlign: "left" },
+        { id: "el_sub", kind: "text", fieldKey: "subtitle", text: "{{subtitle}}", x: 8, y: 83, w: 41, h: 5, color: "var(--gfx-muted)", fontSize: 22, fontWeight: 500, textAlign: "left" }
+    ];
+    const tpl = {
+        id,
+        name: String(opts.name || `Custom Design ${g.customTemplates.length + 1}`).trim(),
+        category: "Custom",
+        badge: kind === "html" ? "HTML/CSS" : "Visual",
+        kind,
+        defaultChannel: opts.defaultChannel || "main",
+        defaultUpdateMode: opts.defaultUpdateMode || "partial",
+        defaultAnimIn: opts.defaultAnimIn || "slide-left",
+        defaultAnimOut: opts.defaultAnimOut || "slide-left",
+        supportsList: true,
+        listLabel: "Rows",
+        elements: kind === "visual" ? (Array.isArray(opts.elements) ? opts.elements : defaultElements) : [],
+        html: opts.html || `<div class="custom-card">\n  <div class="title" data-gfx-field="title">{{title}}</div>\n  <div class="sub" data-gfx-field="subtitle">{{subtitle}}</div>\n</div>`,
+        css: opts.css || `.custom-card { position:absolute; left:5%; bottom:6%; padding:20px 32px; background:var(--gfx-surface); border-left:8px solid var(--gfx-primary); border-radius:var(--gfx-radius); }\n.custom-card .title { font-size:38px; font-weight:800; color:var(--gfx-text); }\n.custom-card .sub { font-size:22px; color:var(--gfx-muted); margin-top:4px; }`,
+        defaults: opts.defaults || { title: "Custom Graphic", subtitle: "Editable in Studio" }
+    };
+    const meta = extractTemplateFields(tpl);
+    tpl.fields = meta.fields;
+    tpl.defaults = meta.defaults;
+    tpl.listFields = meta.listFields;
+    tpl.hasTimer = !!meta.hasTimer;
+    g.customTemplates.push(tpl);
+    notify({ reason: "gfxCustomTpl", broadcast: false });
+    return tpl;
+}
+
+function updateCustomTemplate(tplId, patch = {}) {
+    const g = ensureGfxState();
+    const tpl = g.customTemplates.find(t => t.id === tplId);
+    if (!tpl) return null;
+    Object.assign(tpl, patch);
+    tpl.badge = tpl.kind === "html" ? "HTML/CSS" : "Visual";
+    const meta = extractTemplateFields(tpl);
+    tpl.fields = meta.fields;
+    tpl.defaults = { ...meta.defaults, ...(patch.defaults || {}) };
+    tpl.listFields = meta.listFields;
+    tpl.hasTimer = !!meta.hasTimer;
+    const anyLiveUsing = Object.values(g.liveSlots || {}).some(s => {
+        if (!s || s.state !== "on" || !s.onAirCueId) return false;
+        return getCue(s.onAirCueId)?.templateId === tplId;
+    });
+    notify({ reason: "gfxCustomTpl", broadcast: anyLiveUsing });
+    return tpl;
+}
+
+function convertCustomTemplateToHtml(tplId) {
+    const g = ensureGfxState();
+    const tpl = g.customTemplates.find(t => t.id === tplId);
+    if (!tpl) return null;
+    if (tpl.kind !== "html") {
+        const { html, css } = convertVisualTemplateToHtml(tpl);
+        tpl.kind = "html";
+        tpl.html = html;
+        tpl.css = css;
+        tpl.badge = "HTML/CSS";
+        const meta = extractTemplateFields(tpl);
+        tpl.hasTimer = !!meta.hasTimer;
+    }
+    notify({ reason: "gfxCustomTpl", broadcast: false });
+    return tpl;
+}
+
+function deleteCustomTemplate(tplId) {
+    const g = ensureGfxState();
+    const idx = g.customTemplates.findIndex(t => t.id === tplId);
+    if (idx < 0) return false;
+    g.customTemplates.splice(idx, 1);
+    notify({ reason: "gfxCustomTpl", broadcast: false });
+    return true;
+}
+
+function exportCustomTemplatesJson(tplId = null) {
+    const g = ensureGfxState();
+    const src = tplId
+        ? g.customTemplates.filter(t => t.id === tplId)
+        : g.customTemplates;
+    return {
+        format: "atem-prog-gfx-pack",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        templates: JSON.parse(JSON.stringify(src))
+    };
+}
+
+function importCustomTemplatesJson(rawInput) {
+    const g = ensureGfxState();
+    let parsed = rawInput;
+    if (typeof rawInput === "string") {
+        try {
+            parsed = JSON.parse(rawInput);
+        } catch (err) {
+            return { ok: false, error: err?.message || "Invalid JSON" };
+        }
+    }
+    const list = Array.isArray(parsed)
+        ? parsed
+        : (Array.isArray(parsed?.templates) ? parsed.templates : (parsed && typeof parsed === "object" && (parsed.kind || parsed.elements || parsed.html) ? [parsed] : null));
+    if (!Array.isArray(list) || !list.length) {
+        return { ok: false, error: "No custom templates found in JSON pack" };
+    }
+
+    const usedIds = new Set(g.customTemplates.map(t => t.id));
+    const imported = [];
+    list.forEach((raw) => {
+        if (!raw || typeof raw !== "object") return;
+        const kind = raw.kind === "html" ? "html" : "visual";
+        let id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : "";
+        if (!id || usedIds.has(id)) {
+            id = `custom_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        }
+        usedIds.add(id);
+        const safeHtml = String(raw.html || "").replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "");
+        const tpl = {
+            id,
+            name: String(raw.name || `Imported Design ${g.customTemplates.length + imported.length + 1}`).trim(),
+            category: "Custom",
+            badge: kind === "html" ? "HTML/CSS" : "Visual",
+            kind,
+            defaultChannel: raw.defaultChannel || "main",
+            defaultUpdateMode: raw.defaultUpdateMode || "partial",
+            defaultAnimIn: raw.defaultAnimIn || "slide-left",
+            defaultAnimOut: raw.defaultAnimOut || "slide-left",
+            supportsList: raw.supportsList !== false,
+            listLabel: String(raw.listLabel || "Rows"),
+            elements: kind === "visual" && Array.isArray(raw.elements) ? JSON.parse(JSON.stringify(raw.elements)) : [],
+            html: safeHtml,
+            css: String(raw.css || ""),
+            defaults: raw.defaults && typeof raw.defaults === "object" ? { ...raw.defaults } : {}
+        };
+        const meta = extractTemplateFields(tpl);
+        tpl.fields = meta.fields;
+        tpl.defaults = { ...meta.defaults, ...tpl.defaults };
+        tpl.listFields = meta.listFields;
+        tpl.hasTimer = !!meta.hasTimer;
+        g.customTemplates.push(tpl);
+        imported.push(tpl);
+    });
+
+    if (!imported.length) {
+        return { ok: false, error: "No valid templates imported" };
+    }
+    notify({ reason: "gfxCustomTpl", broadcast: false });
+    return { ok: true, count: imported.length, templates: imported };
+}
+
+// =========================================================================
+// LIVE TIMERS (Ontime / Stagetimer.io Modes, Gaps, Thresholds & Messages)
+// =========================================================================
+function _ensureTimer(cueId) {
+    const g = ensureGfxState();
+    const cue = getCue(cueId);
+    const dur = parseDurationToSec(cue?.fields?.durationSec ?? 300) || 300;
+    const existing = g.timers[cueId];
+    if (!existing) {
+        g.timers[cueId] = {
+            mode: "countdown",
+            durationSec: dur,
+            remainingSec: dur,
+            startTime: "",
+            endTime: "",
+            trackWallClock: false,
+            allowOvertime: true,
+            warnSec: 120,
+            dangerSec: 30,
+            use24h: false,
+            showSeconds: true,
+            message: "",
+            liveMessage: "",
+            messageVisible: false,
+            messageReplace: false,
+            messageFlash: false,
+            running: false,
+            startedAt: null
+        };
+    } else {
+        if (existing.allowOvertime === undefined) existing.allowOvertime = true;
+        if (existing.warnSec === undefined) existing.warnSec = 120;
+        if (existing.dangerSec === undefined) existing.dangerSec = 30;
+        if (existing.startTime === undefined) existing.startTime = "";
+        if (existing.endTime === undefined) existing.endTime = "";
+        if (existing.message === undefined) existing.message = "";
+        if (existing.liveMessage === undefined) existing.liveMessage = "";
+        if (existing.messageVisible === undefined) existing.messageVisible = false;
+        if (existing.messageReplace === undefined) existing.messageReplace = false;
+        if (existing.messageFlash === undefined) existing.messageFlash = false;
+    }
+    return g.timers[cueId];
+}
+
+function _formatTimeOfDayFromMs(ms, includeSeconds = false) {
+    const d = new Date(ms);
+    const pad = (n) => String(n).padStart(2, "0");
+    const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    return includeSeconds ? `${hm}:${pad(d.getSeconds())}` : hm;
+}
+
+function _computeCurrentTimerSec(t, nowMs = Date.now()) {
+    return computeTimerState(t, nowMs).sec;
+}
+
+function updateTimerConfig(cueId, patch = {}) {
+    const t = _ensureTimer(cueId);
+    const cue = getCue(cueId);
+    const keys = Object.keys(patch || {});
+    const isDraftOnly = keys.length > 0 && keys.every(k => k === "message");
+
+    Object.assign(t, patch);
+
+    if (patch.messageVisible === true && patch.liveMessage === undefined) {
+        const clean = String(t.message || "").trim();
+        t.liveMessage = clean;
+        if (!clean) t.messageVisible = false;
+    }
+
+    if (patch.durationHms !== undefined) {
+        const parsed = Math.max(0, parseDurationToSec(patch.durationHms));
+        t.durationSec = parsed;
+        if (!t.running && patch.remainingSec === undefined) {
+            t.remainingSec = parsed;
+            t.remainingAtStart = parsed;
+        }
+    }
+
+    if ((patch.startTime !== undefined || patch.endTime !== undefined || patch.mode === "startToEnd") && t.startTime && t.endTime) {
+        const gap = computeGapSec(t.startTime, t.endTime);
+        if (gap > 0) {
+            t.durationSec = gap;
+            if (!t.running && patch.remainingSec === undefined) {
+                t.remainingSec = gap;
+                t.remainingAtStart = gap;
+            }
+        }
+    }
+
+    if (t.mode === "countToEnd" || t.mode === "clock" || (t.mode === "startToEnd" && t.trackWallClock && t.endTime)) {
+        _ensureTickLoop();
+    }
+
+    if (isDraftOnly) {
+        notify({ reason: "gfxTimerDraft", broadcast: false });
+        return t;
+    }
+
+    notify({ reason: "gfxTimer", broadcast: true, updateHint: { outputId: cue?.outputId, channelId: cue?.channelId, mode: "partial" } });
+    return t;
+}
+
+function setTimerMessageLive(cueId, visible, opts = {}) {
+    const t = _ensureTimer(cueId);
+    const cue = getCue(cueId);
+    if (opts.replace !== undefined) t.messageReplace = !!opts.replace;
+    if (opts.flash !== undefined) t.messageFlash = !!opts.flash;
+
+    if (visible) {
+        if (opts.message !== undefined) t.message = String(opts.message);
+        const clean = String(t.message || "").trim();
+        t.liveMessage = clean;
+        t.messageVisible = !!clean;
+    } else {
+        t.messageVisible = false;
+        if (opts.clearDraft) {
+            t.message = "";
+            t.liveMessage = "";
+            t.messageFlash = false;
+        }
+    }
+
+    notify({ reason: "gfxTimer", broadcast: true, updateHint: { outputId: cue?.outputId, channelId: cue?.channelId, mode: "partial" } });
+    return t;
+}
+
+function timerAdjustSec(cueId, deltaSec = 60) {
+    const t = _ensureTimer(cueId);
+    const cue = getCue(cueId);
+    const delta = Number(deltaSec) || 0;
+    if (t.mode === "countToEnd" || (t.mode === "startToEnd" && t.trackWallClock)) {
+        const baseMs = parseTimeOfDayTodayMs(t.endTime) ?? (Date.now() + 1800 * 1000);
+        const nextMs = baseMs + delta * 1000;
+        const secPart = new Date(nextMs).getSeconds();
+        t.endTime = _formatTimeOfDayFromMs(nextMs, secPart !== 0);
+        if (t.mode === "startToEnd" && t.startTime) {
+            const gap = computeGapSec(t.startTime, t.endTime);
+            if (gap > 0) t.durationSec = gap;
+        }
+        t.remainingSec = _computeCurrentTimerSec(t, Date.now());
+    } else if (t.running) {
+        if (t.mode === "countup" || t.mode === "stopwatch") {
+            t.elapsedBaseSec = Math.max(0, (t.elapsedBaseSec || 0) + delta);
+        } else {
+            t.remainingAtStart = (t.remainingAtStart ?? t.remainingSec ?? t.durationSec ?? 0) + delta;
+        }
+        t.remainingSec = _computeCurrentTimerSec(t, Date.now());
+    } else {
+        const next = Math.max(0, (t.remainingSec ?? t.durationSec ?? 0) + delta);
+        t.remainingSec = next;
+        t.remainingAtStart = next;
+        t.durationSec = Math.max(t.durationSec || 0, next);
+    }
+    notify({ reason: "gfxTimer", broadcast: true, updateHint: { outputId: cue?.outputId, channelId: cue?.channelId, mode: "partial" } });
+    return t;
+}
+
+function timerStart(cueId) {
+    const t = _ensureTimer(cueId);
+    const cue = getCue(cueId);
+    const now = Date.now();
+    if (t.mode === "countup" || t.mode === "stopwatch") {
+        t.elapsedBaseSec = Number(t.remainingSec || 0);
+    } else {
+        t.remainingAtStart = Number(t.remainingSec ?? t.durationSec ?? 300);
+    }
+    t.running = true;
+    t.startedAt = now;
+    _ensureTickLoop();
+    notify({ reason: "gfxTimer", broadcast: true, updateHint: { outputId: cue?.outputId, channelId: cue?.channelId, mode: "partial" } });
+    return t;
+}
+
+function timerPause(cueId) {
+    const t = _ensureTimer(cueId);
+    const cue = getCue(cueId);
+    const cur = _computeCurrentTimerSec(t, Date.now());
+    t.remainingSec = cur;
+    t.running = false;
+    t.startedAt = null;
+    notify({ reason: "gfxTimer", broadcast: true, updateHint: { outputId: cue?.outputId, channelId: cue?.channelId, mode: "partial" } });
+    return t;
+}
+
+function timerReset(cueId, newDurationSec = null) {
+    const t = _ensureTimer(cueId);
+    const cue = getCue(cueId);
+    if (newDurationSec !== null && newDurationSec !== undefined) {
+        t.durationSec = Math.max(0, parseDurationToSec(newDurationSec));
+    }
+    const base = (t.mode === "countup" || t.mode === "stopwatch") ? 0 : (t.durationSec || 0);
+    t.remainingSec = base;
+    t.remainingAtStart = base;
+    t.elapsedBaseSec = 0;
+    t.running = false;
+    t.startedAt = null;
+    notify({ reason: "gfxTimer", broadcast: true, updateHint: { outputId: cue?.outputId, channelId: cue?.channelId, mode: "partial" } });
+    return t;
+}
+
+function setTimerMode(cueId, mode = "countdown") {
+    const t = _ensureTimer(cueId);
+    const cue = getCue(cueId);
+    const prevMode = t.mode;
+    const valid = ["countdown", "countup", "stopwatch", "countToEnd", "startToEnd", "clock"];
+    t.mode = valid.includes(mode) ? mode : "countdown";
+
+    if (t.mode === "countToEnd" && !t.endTime) {
+        t.endTime = _formatTimeOfDayFromMs(Date.now() + 30 * 60000);
+    }
+    if (t.mode === "startToEnd") {
+        if (!t.startTime) t.startTime = "10:00";
+        if (!t.endTime) t.endTime = "10:30";
+        const gap = computeGapSec(t.startTime, t.endTime);
+        if (gap > 0) t.durationSec = gap;
+    }
+
+    const hintMode = (prevMode === "clock" || t.mode === "clock") ? "full" : "partial";
+    if (t.mode === "countToEnd" || t.mode === "clock") {
+        t.running = false;
+        t.startedAt = null;
+        t.remainingSec = _computeCurrentTimerSec(t, Date.now());
+        _ensureTickLoop();
+        notify({ reason: "gfxTimer", broadcast: true, updateHint: { outputId: cue?.outputId, channelId: cue?.channelId, mode: hintMode } });
+        return t;
+    }
+
+    const base = (t.mode === "countup" || t.mode === "stopwatch") ? 0 : (t.durationSec || 0);
+    t.remainingSec = base;
+    t.remainingAtStart = base;
+    t.elapsedBaseSec = 0;
+    t.running = false;
+    t.startedAt = null;
+    if (t.mode === "startToEnd" && t.trackWallClock && t.endTime) {
+        _ensureTickLoop();
+    }
+    notify({ reason: "gfxTimer", broadcast: true, updateHint: { outputId: cue?.outputId, channelId: cue?.channelId, mode: hintMode } });
+    return t;
+}
+
+function adjustScore(cueId, side = "a", delta = 1) {
+    const cue = getCue(cueId);
+    if (!cue) return false;
+    const key = String(side).toLowerCase() === "b" ? "scoreB" : "scoreA";
+    const cur = Number(cue.fields?.[key] ?? 0) || 0;
+    return setCueField(cueId, key, Math.max(0, cur + (Number(delta) || 0)));
+}
+
+function _hasActiveTickWork() {
+    const g = ensureGfxState();
+    const anyTimer = Object.values(g.timers || {}).some(t => t?.running || t?.mode === "countToEnd" || t?.mode === "clock" || (t?.mode === "startToEnd" && t?.trackWallClock));
+    const anyCycle = Object.values(g.liveSlots || {}).some(s => {
+        if (!s || s.state !== "on" || !s.onAirCueId) return false;
+        const c = getCue(s.onAirCueId);
+        return c && Number(c.cycleSec) > 0 && Array.isArray(c.items) && c.items.length > 1;
+    });
+    return anyTimer || anyCycle;
+}
+
+function _ensureTickLoop() {
+    if (_tickInterval || typeof setInterval === "undefined") return;
+    _tickInterval = setInterval(() => {
+        if (!_hasActiveTickWork()) {
+            clearInterval(_tickInterval);
+            _tickInterval = null;
+            return;
+        }
+        const g = ensureGfxState();
+        const now = Date.now();
+        Object.entries(g.timers || {}).forEach(([cueId, t]) => {
+            if (!t) return;
+            const liveWall = t.mode === "countToEnd" || t.mode === "clock" || (t.mode === "startToEnd" && t.trackWallClock);
+            if (!t.running && !liveWall) return;
+            t.remainingSec = _computeCurrentTimerSec(t, now);
+            if (t.mode === "countdown" && t.allowOvertime === false && t.remainingSec <= 0) {
+                t.running = false;
+                t.startedAt = null;
+            }
+        });
+
+        Object.values(g.liveSlots || {}).forEach(s => {
+            if (!s || s.state !== "on" || !s.onAirCueId) return;
+            const cue = getCue(s.onAirCueId);
+            if (!cue || !(Number(cue.cycleSec) > 0) || !Array.isArray(cue.items) || cue.items.length <= 1) return;
+            const nextCount = (_cycleCounters.get(cue.id) || 0) + 1;
+            if (nextCount >= Number(cue.cycleSec)) {
+                _cycleCounters.set(cue.id, 0);
+                cue.activeItemIndex = ((cue.activeItemIndex || 0) + 1) % cue.items.length;
+                broadcastGfxState(getSnapshot({ outputId: s.outputId, channelId: s.channelId, mode: "partial" }));
+            } else {
+                _cycleCounters.set(cue.id, nextCount);
+            }
+        });
+
+        notify({ reason: "gfxTick", persist: false, broadcast: false });
+    }, 1000);
+}
+
+// =========================================================================
+// LIVE JSON DATA FEED & THEME/OUTPUT SETTINGS
+// =========================================================================
+function applyExternalData(dataObj, { replace = false } = {}) {
+    if (!dataObj || typeof dataObj !== "object") return false;
+    const g = ensureGfxState();
+    g.dataFeed ??= { url: "", pollMs: 3000, enabled: false, data: {}, lastUpdated: 0, lastError: "" };
+    g.dataFeed.data = replace ? { ...dataObj } : { ...(g.dataFeed.data || {}), ...dataObj };
+    g.dataFeed.lastUpdated = Date.now();
+    g.dataFeed.lastError = "";
+
+    const liveSlots = Object.values(g.liveSlots || {}).filter(s => s?.state === "on" && s.onAirCueId);
+    const sendLive = getOutputMode() === "webpage" && liveSlots.length > 0;
+    notify({
+        reason: "gfxDataFeed",
+        persist: false,
+        broadcast: sendLive,
+        updateHint: liveSlots[0] ? { outputId: liveSlots[0].outputId, channelId: liveSlots[0].channelId, mode: "partial" } : null
+    });
+    return true;
+}
+
+async function pollDataFeedNow() {
+    const g = ensureGfxState();
+    const url = String(g.dataFeed?.url || "").trim();
+    if (!url || typeof fetch !== "function") return false;
+    try {
+        const res = await fetch(url, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        const payload = (json && json.ok === true && json.data && typeof json.data === "object") ? json.data : json;
+        return applyExternalData(payload, { replace: true });
+    } catch (err) {
+        g.dataFeed.lastError = String(err?.message || err);
+        notify({ reason: "gfxDataError", persist: false, broadcast: false });
+        return false;
+    }
+}
+
+function setDataFeedConfig(patch = {}) {
+    const g = ensureGfxState();
+    g.dataFeed = { ...(g.dataFeed || {}), ...patch };
+    if (_pollTimer) { clearInterval(_pollTimer); _pollTimer = null; }
+    if (g.dataFeed.enabled && g.dataFeed.url && typeof setInterval !== "undefined") {
+        const ms = Math.max(500, Number(g.dataFeed.pollMs) || 3000);
+        pollDataFeedNow();
+        _pollTimer = setInterval(pollDataFeedNow, ms);
+    }
+    notify({ reason: "gfxFeedCfg", broadcast: false });
+}
+
+function updateTheme(patch = {}) {
+    const g = ensureGfxState();
+    g.theme = { ...(g.theme || {}), ...patch };
+    const anyLive = Object.values(g.liveSlots || {}).some(s => s?.state === "on");
+    notify({ reason: "gfxTheme", broadcast: anyLive });
+}
+
+function updateOutput(patch = {}) {
+    const g = ensureGfxState();
+    g.output = { ...(g.output || {}), ...patch };
+    notify({ reason: "gfxOutput", broadcast: false });
+}
+
+async function bakeCueList(cueId) {
+    const g = ensureGfxState();
+    const cue = getCue(cueId);
+    if (!cue) return [];
+    const res = await bakeCueListToMediaPool(cue, g.theme, {
+        timer: g.timers[cue.id] || null,
+        nowMs: Date.now(),
+        dataFeedData: g.dataFeed?.data || {},
+        customTemplates: g.customTemplates
+    });
+    notify({ reason: "gfxBaked", broadcast: false });
+    return res;
+}
+
+async function bakeAllCues() {
+    const g = ensureGfxState();
+    const res = await bakeAllCuesToMediaPool(g.cues, g.theme, {
+        nowMs: Date.now(),
+        dataFeedData: g.dataFeed?.data || {},
+        customTemplates: g.customTemplates
+    });
+    notify({ reason: "gfxBaked", broadcast: false });
+    return res;
+}
+
+const GfxEngine = {
+    GFX_TEMPLATES,
+    ensureGfxState,
+    subscribe,
+    getSnapshot,
+    getOutputMode,
+    getOutputs,
+    getOutput,
+    addOutput,
+    updateOutputTarget,
+    deleteOutput,
+    getSlot,
+    getOutputSlots,
+    getTemplate,
+    getCue,
+    getChannel,
+    getAllTemplates: () => getAllTemplates(ensureGfxState().customTemplates),
+    resolveCueFields: (cue) => {
+        const g = ensureGfxState();
+        return resolveCueFields(cue, getTemplate(cue?.templateId), g.dataFeed?.data || {}, {
+            timer: g.timers?.[cue?.id] || null,
+            nowMs: Date.now()
+        });
+    },
+    renderCueHtml: (cue, runtime = {}) => {
+        const g = ensureGfxState();
+        return renderCueHtml(cue, g.theme, {
+            timer: g.timers?.[cue?.id] || null,
+            nowMs: Date.now(),
+            dataFeedData: g.dataFeed?.data || {},
+            customTemplates: g.customTemplates,
+            ...runtime
+        });
+    },
+    addCue,
+    updateCue,
+    deleteCue,
+    duplicateCue,
+    moveCue,
+    addCueItem,
+    updateCueItem,
+    deleteCueItem,
+    importCueItemsFromText,
+    selectCueItem,
+    stepCueItem,
+    previewCue,
+    takeCue,
+    outSlot,
+    outChannel,
+    outOutput,
+    outAll,
+    nextCue,
+    setCueField,
+    setCueFieldBinding,
+    setCueTransform,
+    resetCueTransform,
+    addCustomTemplate,
+    updateCustomTemplate,
+    convertCustomTemplateToHtml,
+    deleteCustomTemplate,
+    exportCustomTemplatesJson,
+    importCustomTemplatesJson,
+    updateTimerConfig,
+    setTimerMessageLive,
+    timerAdjustSec,
+    timerStart,
+    timerPause,
+    timerReset,
+    setTimerMode,
+    adjustScore,
+    broadcastCurrentState,
+    applyExternalData,
+    pollDataFeedNow,
+    setDataFeedConfig,
+    updateTheme,
+    updateOutput,
+    getScratchSlotPair: () => getScratchSlotPair(ensureGfxState().output),
+    saveCueToMediaPoolSlot: (cue, slotId) => {
+        const g = ensureGfxState();
+        return saveCueToMediaPoolSlot(cue, slotId, g.theme, { timer: g.timers?.[cue?.id], nowMs: Date.now(), dataFeedData: g.dataFeed?.data || {}, customTemplates: g.customTemplates });
+    },
+    bakeCueList,
+    bakeAllCues,
+    openLiveOutputWindow,
+    openFillAndKeyPair,
+    getLiveOutputUrl
+};
+
+if (typeof window !== "undefined") {
+    window.GfxEngine = GfxEngine;
+}
+export { GfxEngine };
+export default GfxEngine;

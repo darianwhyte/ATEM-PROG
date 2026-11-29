@@ -141,6 +141,45 @@ export function buildStudioSummary() {
         }))
         : [];
 
+    const gfxState = state.gfx && typeof state.gfx === "object" ? state.gfx : null;
+    const gfxEng = typeof globalThis !== "undefined" ? globalThis.GfxEngine : null;
+    const gfx = gfxState ? {
+        mode: gfxState.output?.mode || "webpage",
+        outputs: (gfxState.outputs || []).map(o => ({ id: o.id, name: o.name })),
+        cues: (gfxState.cues || []).map(c => {
+            const outId = c.outputId || "program";
+            const chId = c.channelId || "main";
+            const outObj = (gfxState.outputs || []).find(o => o.id === outId);
+            const slot = gfxState.liveSlots?.[`${outId}:${chId}`] || (outId === "program" ? gfxState.channels?.find(ch => ch.id === chId) : null);
+            const resolved = gfxEng?.resolveCueFields?.(c) || c.fields || {};
+            const summary = resolved.title || resolved.author || resolved.heading || resolved.label || resolved.teamA || resolved.text || c.templateId || "";
+            const itemCount = Array.isArray(c.items) ? c.items.length : 0;
+            const rawTimer = gfxState.timers?.[c.id] || null;
+            return {
+                id: c.id,
+                name: c.name,
+                outputId: outId,
+                outputName: outObj?.name || outId,
+                channelId: chId,
+                onAir: !!(slot?.state === "on" && slot?.onAirCueId === c.id),
+                summary: String(summary || ""),
+                itemCount,
+                activeItemIndex: Number(c.activeItemIndex) || 0,
+                hasTimer: !!rawTimer,
+                timer: rawTimer ? {
+                    mode: rawTimer.mode || "countdown",
+                    display: resolved._timerDisplay || "05:00",
+                    running: !!rawTimer.running,
+                    message: rawTimer.message || "",
+                    liveMessage: rawTimer.liveMessage || "",
+                    messageVisible: !!rawTimer.messageVisible,
+                    messageReplace: !!rawTimer.messageReplace,
+                    messageFlash: !!rawTimer.messageFlash
+                } : null
+            };
+        })
+    } : null;
+
     const outputSources = mapSourceList(getSourcesForDestination("output"));
     return {
         projectName: state.projectName || "Untitled Show",
@@ -155,6 +194,7 @@ export function buildStudioSummary() {
         ssPresets,
         macros,
         activeClips,
+        gfx,
         streaming: state.streaming ? {
             status: state.streaming.status || "idle",
             serviceName: state.streaming.serviceName || "",
