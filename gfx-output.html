@@ -258,6 +258,12 @@
                 if (entry.cueId) animateOut(entry);
                 return;
             }
+            if (entry.exiting) {
+                if (entry.outTimer) clearTimeout(entry.outTimer);
+                entry.outTimer = null;
+                const wrap = entry.el.querySelector(".gfx-cue-wrap");
+                if (wrap) wrap.className = "gfx-cue-wrap";
+            }
             entry.exiting = false;
             entry.removeSlotKey = null;
 

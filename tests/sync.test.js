@@ -671,6 +671,34 @@ const AtemSyncTestSuite = (() => {
                             const remaining = Array.from(doc.querySelectorAll("#gfxStageRoot .gfx-channel-slot"));
                             assertEqual(remaining.length, 1, "Unmounted removed GFX channel and removed output slots");
                             assertEqual(remaining[0].dataset.channel, "program:ch_main", "Retained active program:ch_main slot only");
+
+                            const reactivatedSlot = {
+                                outputId: "program",
+                                channelId: "ch_bug",
+                                state: "on",
+                                onAirCueId: "cue_b"
+                            };
+                            iframe.contentWindow.__applyGfxState({
+                                channels: [{ id: "ch_bug", name: "Bug" }],
+                                outputs: [{ id: "program", name: "Program" }],
+                                cues: [cueBug],
+                                liveSlots: { "program:ch_bug": reactivatedSlot }
+                            });
+                            iframe.contentWindow.__applyGfxState({
+                                channels: [{ id: "ch_bug", name: "Bug" }],
+                                outputs: [{ id: "program", name: "Program" }],
+                                cues: [cueBug],
+                                liveSlots: {}
+                            });
+                            iframe.contentWindow.__applyGfxState({
+                                channels: [{ id: "ch_bug", name: "Bug" }],
+                                outputs: [{ id: "program", name: "Program" }],
+                                cues: [cueBug],
+                                liveSlots: { "program:ch_bug": reactivatedSlot }
+                            });
+                            await new Promise(r => setTimeout(r, 380));
+                            const reactivatedEl = doc.querySelector('#gfxStageRoot .gfx-channel-slot[data-channel="program:ch_bug"]');
+                            assert(reactivatedEl?.querySelector("[data-gfx-cue]"), "Reactivated GFX slot survives the cancelled exit timer");
                         } finally {
                             iframe.remove();
                         }
