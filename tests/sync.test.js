@@ -61,6 +61,35 @@ const AtemSyncTestSuite = (() => {
             name: "ATEM Bridge Connection Feedback",
             tests: [
                 {
+                    name: "LAN scan forwards the launcher-selected mDNS interface",
+                    async fn() {
+                        const storageKey = "atem_prog_discovery_interface_v1";
+                        const previous = localStorage.getItem(storageKey);
+                        const sent = [];
+                        const mockWs = {
+                            readyState: 1,
+                            send(raw) {
+                                const msg = JSON.parse(raw);
+                                sent.push(msg);
+                                if (msg.cmd === "discover") {
+                                    AtemBridge._handleMockMessage({ type: "discovered", devices: [] });
+                                }
+                            },
+                            close() { this.readyState = 3; }
+                        };
+                        localStorage.setItem(storageKey, "192.168.10.20");
+                        AtemBridge._attachMockTransport(mockWs, { connected: false, liveSync: false });
+                        try {
+                            await AtemBridge.discoverDevices();
+                            assertEqual(sent.find(msg => msg.cmd === "discover")?.interfaceAddress, "192.168.10.20", "Selected mDNS interface is sent to the bridge");
+                        } finally {
+                            if (previous === null) localStorage.removeItem(storageKey);
+                            else localStorage.setItem(storageKey, previous);
+                            AtemBridge._detachMockTransport();
+                        }
+                    }
+                },
+                {
                     name: "connect sends the selected IP and reflects server connection progress",
                     async fn() {
                         const sent = [];

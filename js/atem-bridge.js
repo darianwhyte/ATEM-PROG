@@ -29,6 +29,7 @@ import {
 
 const AtemBridge = (() => {
     const PREFS_KEY = "atem_prog_bridge_v1";
+    const DISCOVERY_INTERFACE_KEY = "atem_prog_discovery_interface_v1";
     let ws = null;
     let bridgeUrl = "ws://127.0.0.1:8993";
     let pendingHashToken = "";
@@ -499,7 +500,15 @@ const AtemBridge = (() => {
         }
         return new Promise((resolve) => {
             _pendingDiscoverResolve = resolve;
-            if (!send({ cmd: "discover", timeoutMs: 2200 })) {
+            let interfaceAddress = "";
+            try {
+                interfaceAddress = localStorage.getItem(DISCOVERY_INTERFACE_KEY) || "";
+            } catch {}
+            if (!send({
+                cmd: "discover",
+                timeoutMs: 2200,
+                ...(interfaceAddress ? { interfaceAddress } : {})
+            })) {
                 _pendingDiscoverResolve = null;
                 isDiscovering = false;
                 emit({ error: "The local bridge disconnected before the scan request was sent. Please try again." });

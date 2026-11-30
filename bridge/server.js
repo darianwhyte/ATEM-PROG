@@ -48,6 +48,7 @@ const {
 
 const HOST = process.env.ATEM_BRIDGE_HOST || "0.0.0.0";
 const PORT = parseInt(process.env.ATEM_BRIDGE_PORT || "8993", 10);
+const DISCOVERY_INTERFACE = String(process.env.ATEM_BRIDGE_INTERFACE || "").trim();
 const BRIDGE_VERSION = (() => {
     try { return require("./package.json").version || "1.0.0"; } catch { return "1.0.0"; }
 })();
@@ -554,13 +555,17 @@ async function handleHttpRequest(req, res) {
             const tokenHash = (authInfo.enabled && authCheck.isLocal && authInfo.token)
                 ? `#token=${encodeURIComponent(authInfo.token)}`
                 : "";
-            const lanIps = getLanIPv4Addresses();
+            const lanInterfaces = getLanIPv4Addresses();
+            const lanIps = HOST === "0.0.0.0"
+                ? lanInterfaces
+                : lanInterfaces.filter(item => item.address === HOST);
             const payload = {
                 ok: true,
                 version: BRIDGE_VERSION,
                 host: HOST,
                 port: PORT,
-                lanEnabled: HOST === "0.0.0.0",
+                lanEnabled: !["127.0.0.1", "::1", "localhost"].includes(HOST.toLowerCase()),
+                interfaces: lanInterfaces,
                 auth: authInfo,
                 uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
                 clients: wss ? wss.clients.size : 0,
@@ -611,11 +616,12 @@ async function handleHttpRequest(req, res) {
                 return;
             }
             addLog("Scanning LAN for Blackmagic ATEM switchers via mDNS...");
-            discoverBlackmagicDevices(2200).then((devices) => {
+            discoverBlackmagicDevices(2200, DISCOVERY_INTERFACE).then((devices) => {
                 addLog(`mDNS scan complete: ${devices.length} device(s) found.`);
                 res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
                 res.end(JSON.stringify({ ok: true, devices }));
             }).catch((err) => {
+                addLog(`mDNS scan failed: ${String(err?.message || err)}`);
                 res.writeHead(500, { "Content-Type": "application/json" });
                 res.end(JSON.stringify({ ok: false, error: String(err?.message || err), devices: [] }));
             });
@@ -962,10 +968,21 @@ async function handleCommand(ws, msg) {
     }
 
     if (cmd === "discover") {
-        addLog("Scanning LAN for Blackmagic ATEM switchers via mDNS...");
-        const devices = await discoverBlackmagicDevices(Number(msg.timeoutMs) || 2200);
-        addLog(`mDNS scan complete: ${devices.length} device(s) found.`);
-        ws.send(JSON.stringify({ type: "discovered", devices }));
+        const requestedInterface = typeof msg.interfaceAddress === "string"
+            ? msg.interfaceAddress.trim()
+            : DISCOVERY_INTERFACE;
+        const interfaceAddress = requestedInterface === "all" ? "" : requestedInterface;
+        const scanOn = interfaceAddress || "all available interfaces";
+        addLog(`Scanning LAN for Blackmagic ATEM switchers via mDNS (${scanOn})...`);
+        try {
+            const devices = await discoverBlackmagicDevices(Number(msg.timeoutMs) || 2200, interfaceAddress);
+            addLog(`mDNS scan complete: ${devices.length} device(s) found.`);
+            ws.send(JSON.stringify({ type: "discovered", devices }));
+        } catch (err) {
+            const message = `mDNS scan failed: ${String(err?.message || err)}`;
+            addLog(message);
+            ws.send(JSON.stringify({ type: "error", message }));
+        }
         return;
     }
 
@@ -1134,9 +1151,11 @@ if (require.main === module) {
     });
 
     server.listen(PORT, HOST, () => {
-        addLog(`ATEM-PROG Service online at http://127.0.0.1:${PORT}/ (Launcher: /launcher.html · Remote: /remote.html)`);
+        addLog(`ATEM-PROG Service online on ${HOST}:${PORT} (Launcher: /launcher.html · Remote: /remote.html)`);
         getLanIPv4Addresses().forEach(item => {
-            addLog(`LAN access (${item.iface}): http://${item.address}:${PORT}/remote.html`);
+            if (HOST === "0.0.0.0" || item.address === HOST) {
+                addLog(`LAN access (${item.iface}): http://${item.address}:${PORT}/remote.html`);
+            }
         });
     });
 

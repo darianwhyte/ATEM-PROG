@@ -6,7 +6,7 @@ This guide covers how ATEM-PROG talks to physical ATEM switchers over Ethernet (
 
 ## Local Bridge Server (`bridge/`)
 
-Because browsers cannot send raw **UDP 9910** packets or multicast mDNS probes, the zero-config Node.js bridge (`bridge/server.js`, using only `ws` and `atem-connection`) runs on the host machine (default `http://0.0.0.0:8993`) across modular files:
+Because browsers cannot send raw **UDP 9910** packets or multicast mDNS probes, the zero-config Node.js bridge (`bridge/server.js`, using only `ws` and `atem-connection`) runs on the host machine (default `http://0.0.0.0:8993`, listening on all interfaces). The native Windows Launcher can bind the server and mDNS discovery to one selected LAN interface instead. The bridge joins the mDNS multicast group on the selected interface (or all available IPv4 interfaces when set to All):
 
 | Module | Responsibility |
 |---|---|

@@ -31,6 +31,7 @@ const {
     buildHealthPayload
 } = require(path.join(__dirname, "..", "bridge", "server.js"));
 const { createBusMappingStore } = require(path.join(__dirname, "..", "bridge", "bus-mapping.js"));
+const { discoverBlackmagicDevices } = require(path.join(__dirname, "..", "bridge", "discovery.js"));
 
 function createMockWs() {
     const msgs = [];
@@ -113,6 +114,47 @@ function createMockAtem({ sendDelayMs = 0 } = {}) {
 }
 
 async function runBridgeTests() {
+    // mDNS discovery must listen on the standard multicast port and join the selected adapter.
+    {
+        const calls = { memberships: [], multicastInterfaces: [], sends: [] };
+        class MockMdnsSocket extends EventEmitter {
+            bind(options, callback) {
+                calls.bind = options;
+                setImmediate(callback);
+            }
+            addMembership(group, address) {
+                calls.memberships.push([group, address]);
+            }
+            setMulticastTTL(ttl) {
+                calls.multicastTtl = ttl;
+            }
+            setMulticastInterface(address) {
+                calls.multicastInterfaces.push(address);
+            }
+            send(packet, offset, length, port, address) {
+                calls.sends.push({ packet, offset, length, port, address });
+            }
+            close() {
+                calls.closed = true;
+            }
+        }
+
+        const devices = await discoverBlackmagicDevices(10, "192.168.10.20", {
+            createSocket: () => new MockMdnsSocket(),
+            networkInterfaces: {
+                Ethernet: [{ family: "IPv4", address: "192.168.10.20", internal: false }]
+            }
+        });
+        assert.deepStrictEqual(devices, [], "Timed out discovery returns an empty result when no ATEM advertises");
+        assert.deepStrictEqual(calls.bind, { port: 5353, address: "0.0.0.0" }, "mDNS receiver binds the standard port");
+        assert.deepStrictEqual(calls.memberships, [["224.0.0.251", "192.168.10.20"]], "mDNS group joined on the selected interface");
+        assert.deepStrictEqual(calls.multicastInterfaces, ["192.168.10.20"], "mDNS query uses the selected interface");
+        assert.strictEqual(calls.sends[0].port, 5353, "mDNS query targets the standard responder port");
+        assert.strictEqual(calls.sends[0].address, "224.0.0.251", "mDNS query uses the multicast group");
+        assert.strictEqual(calls.multicastTtl, 255, "mDNS query uses link-local TTL");
+        assert.strictEqual(calls.closed, true, "mDNS socket closes after the scan");
+    }
+
     // 1. Outbound command execution & integer scaling verification
     {
         const mockAtem = createMockAtem();

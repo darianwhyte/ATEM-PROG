@@ -3,6 +3,7 @@
 // =========================================================================
 
 const dgram = require("dgram");
+const os = require("os");
 
 function encodeDnsName(name) {
     const parts = name.split(".").filter(Boolean);
@@ -92,14 +93,38 @@ function parseMdnsPacket(buf) {
     return records;
 }
 
-function discoverBlackmagicDevices(timeoutMs = 2200) {
-    return new Promise((resolve) => {
+function discoverBlackmagicDevices(timeoutMs = 2200, interfaceAddress = "", options = {}) {
+    return new Promise((resolve, reject) => {
         const services = new Map(); // instanceName -> { name, host, ip, port, model, cls }
         const hostIps = new Map();  // hostName -> ip
-        const sock = dgram.createSocket({ type: "udp4", reuseAddr: true });
+        const createSocket = options.createSocket || dgram.createSocket;
+        const networkInterfaces = options.networkInterfaces || os.networkInterfaces();
+        const availableAddresses = [...new Set(Object.values(networkInterfaces)
+            .flatMap(addrs => (addrs || [])
+                .filter(addr => (addr.family === "IPv4" || addr.family === 4) && !addr.internal)
+                .map(addr => addr.address)))];
+        const selectedAddress = String(interfaceAddress || "").trim();
+        if (selectedAddress && !availableAddresses.includes(selectedAddress)) {
+            reject(new Error(`Selected discovery interface ${selectedAddress} is not available on this computer.`));
+            return;
+        }
+        const scanAddresses = selectedAddress ? [selectedAddress] : availableAddresses;
+        const sock = createSocket({ type: "udp4", reuseAddr: true });
+        const multicastAddress = "224.0.0.251";
+        let timer = null;
+        let repeatTimer = null;
+        let finished = false;
 
-        const finish = () => {
+        const finish = (error = null) => {
+            if (finished) return;
+            finished = true;
+            if (timer) clearTimeout(timer);
+            if (repeatTimer) clearTimeout(repeatTimer);
             try { sock.close(); } catch {}
+            if (error) {
+                reject(error);
+                return;
+            }
             const list = [];
             const seenIps = new Set();
             services.forEach(svc => {
@@ -118,11 +143,10 @@ function discoverBlackmagicDevices(timeoutMs = 2200) {
             resolve(list);
         };
 
-        const timer = setTimeout(finish, timeoutMs);
+        timer = setTimeout(() => finish(), timeoutMs);
 
-        sock.on("error", () => {
-            clearTimeout(timer);
-            finish();
+        sock.on("error", (err) => {
+            finish(err);
         });
 
         sock.on("message", (msg, rinfo) => {
@@ -155,20 +179,57 @@ function discoverBlackmagicDevices(timeoutMs = 2200) {
             } catch {}
         });
 
-        sock.bind(0, () => {
+        sock.bind({ port: 5353, address: "0.0.0.0" }, () => {
             try {
                 // Standard mDNS PTR query for _blackmagic._tcp.local
                 const header = Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0]);
                 const qName = encodeDnsName("_blackmagic._tcp.local");
                 const qMeta = Buffer.from([0x00, 0x0c, 0x00, 0x01]); // PTR, IN
                 const query = Buffer.concat([header, qName, qMeta]);
-                sock.send(query, 0, query.length, 5353, "224.0.0.251");
-                setTimeout(() => {
-                    try { sock.send(query, 0, query.length, 5353, "224.0.0.251"); } catch {}
+
+                let joined = 0;
+                let lastJoinError = null;
+                for (const address of scanAddresses) {
+                    try {
+                        sock.addMembership(multicastAddress, address);
+                        joined++;
+                    } catch (err) {
+                        lastJoinError = err;
+                    }
+                }
+                if (!scanAddresses.length) {
+                    sock.addMembership(multicastAddress);
+                    joined++;
+                }
+                if (!joined) {
+                    throw lastJoinError || new Error("Could not join the mDNS multicast group.");
+                }
+
+                sock.setMulticastTTL(255);
+                const sendQueries = () => {
+                    if (!scanAddresses.length) {
+                        sock.send(query, 0, query.length, 5353, multicastAddress);
+                        return;
+                    }
+                    let sent = 0;
+                    let lastSendError = null;
+                    for (const address of scanAddresses) {
+                        try {
+                            sock.setMulticastInterface(address);
+                            sock.send(query, 0, query.length, 5353, multicastAddress);
+                            sent++;
+                        } catch (err) {
+                            lastSendError = err;
+                        }
+                    }
+                    if (!sent) throw lastSendError || new Error("Could not send an mDNS query on the selected network interface.");
+                };
+                sendQueries();
+                repeatTimer = setTimeout(() => {
+                    try { sendQueries(); } catch (err) { finish(err); }
                 }, 450);
-            } catch {
-                clearTimeout(timer);
-                finish();
+            } catch (err) {
+                finish(err);
             }
         });
     });

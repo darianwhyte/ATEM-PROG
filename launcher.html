@@ -129,6 +129,12 @@
             <span class="section-label">ATEM Hardware Bridge</span>
             <span class="badge" id="atemBadge">Disconnected</span>
         </div>
+        <div class="field-row" style="gap:8px;">
+            <label for="selDiscoveryInterface" class="muted" style="font-size:12px; white-space:nowrap;">mDNS scan interface</label>
+            <select id="selDiscoveryInterface" style="flex:1; padding:6px 8px; font-size:12px;">
+                <option value="all">All interfaces</option>
+            </select>
+        </div>
         <div class="field-row">
             <button class="btn btn-sm btn-accent-soft" id="btnScanLan">↻ Scan LAN (mDNS)</button>
             <input type="text" id="txtIp" value="192.168.1.240" class="mono" style="flex:1;" placeholder="ATEM IP">
@@ -158,6 +164,8 @@
     let atemActionMessage = "";
     let atemActionClass = "";
     let atemActionTitle = "";
+    const DISCOVERY_INTERFACE_KEY = "atem_prog_discovery_interface_v1";
+    let interfaceOptionsSignature = "";
 
     function esc(val) {
         return String(val ?? "")
@@ -185,6 +193,39 @@
         else badge.removeAttribute("title");
     }
 
+    function updateDiscoveryInterfaceOptions(interfaces) {
+        const select = document.getElementById("selDiscoveryInterface");
+        const entries = Array.isArray(interfaces) ? interfaces : [];
+        const signature = entries.map(item => `${item.iface}|${item.address}`).join(";");
+        if (signature === interfaceOptionsSignature) return;
+        interfaceOptionsSignature = signature;
+
+        let saved = "all";
+        try {
+            saved = localStorage.getItem(DISCOVERY_INTERFACE_KEY) || "all";
+        } catch {}
+
+        select.innerHTML = "";
+        const allOption = document.createElement("option");
+        allOption.value = "all";
+        allOption.textContent = "All interfaces";
+        select.appendChild(allOption);
+
+        entries.forEach(item => {
+            if (!item || !item.address) return;
+            const option = document.createElement("option");
+            option.value = item.address;
+            option.textContent = `${item.iface} (${item.address})`;
+            select.appendChild(option);
+        });
+
+        const savedExists = Array.from(select.options).some(option => option.value === saved);
+        select.value = savedExists ? saved : "all";
+        if (!savedExists) {
+            try { localStorage.setItem(DISCOVERY_INTERFACE_KEY, "all"); } catch {}
+        }
+    }
+
     function copyText(text, btn) {
         navigator.clipboard?.writeText(text);
         const old = btn.textContent;
@@ -206,11 +247,14 @@
             }
             const data = await resp.json();
             statusData = data;
+            updateDiscoveryInterfaceOptions(data.interfaces);
             document.getElementById("svcBadge").textContent = "● Running";
             document.getElementById("svcBadge").className = "badge green";
             document.getElementById("svcMeta").textContent = `Port ${data.port} · Uptime ${fmtUptime(data.uptimeSec)}`;
             document.getElementById("clientsBadge").textContent = `${data.clients} Active Client${data.clients === 1 ? "" : "s"}`;
-            document.getElementById("lanBadge").textContent = data.lanEnabled ? "LAN Active (0.0.0.0)" : "Localhost Only";
+            document.getElementById("lanBadge").textContent = data.lanEnabled
+                ? (data.host === "0.0.0.0" ? "LAN Active (all interfaces)" : `LAN Active (${data.host})`)
+                : "Localhost Only";
 
             if (data.auth) {
                 const chk = document.getElementById("chkLanAuth");
@@ -438,7 +482,13 @@
         }
     });
     document.getElementById("btnScanLan").addEventListener("click", () => {
-        sendWsCommand({ cmd: "discover" });
+        sendWsCommand({
+            cmd: "discover",
+            interfaceAddress: document.getElementById("selDiscoveryInterface").value || "all"
+        });
+    });
+    document.getElementById("selDiscoveryInterface").addEventListener("change", (e) => {
+        try { localStorage.setItem(DISCOVERY_INTERFACE_KEY, e.target.value || "all"); } catch {}
     });
     document.getElementById("btnConnectIp").addEventListener("click", () => {
         connectIp(document.getElementById("txtIp").value.trim());
