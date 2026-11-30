@@ -2,23 +2,37 @@
 # =========================================================================
 # ATEM-PROG Native macOS App Bundle Launcher (Zero Terminal Window!)
 # =========================================================================
-set -e
+set -u
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/$(ls -1 "$HOME/.nvm/versions/node" 2>/dev/null | tail -n 1)/bin:$PATH"
 
-APP_DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+APP_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
 BRIDGE_DIR="$APP_DIR/bridge"
 LAUNCHER_URL="http://127.0.0.1:8993/launcher.html"
 
-if ! command -v node >/dev/null 2>&1; then
+open_standalone() {
     open "$APP_DIR/ATEM-PROG.html"
+}
+
+if ! command -v node >/dev/null 2>&1; then
+    open_standalone
     exit 0
 fi
 
 # First-time or repair dependency install if required packages are missing
 if [ ! -d "$BRIDGE_DIR/node_modules/ws" ] || [ ! -d "$BRIDGE_DIR/node_modules/atem-connection" ]; then
     osascript -e 'display notification "Installing ATEM-PROG service dependencies (first run)..." with title "ATEM-PROG"' >/dev/null 2>&1 || true
-    (cd "$BRIDGE_DIR" && npm install --no-audit --no-fund >/tmp/atem-prog-npm.log 2>&1)
+    if [ -f "$BRIDGE_DIR/package-lock.json" ]; then
+        (cd "$BRIDGE_DIR" && npm ci --no-audit --no-fund >/tmp/atem-prog-npm.log 2>&1)
+    else
+        (cd "$BRIDGE_DIR" && npm install --no-audit --no-fund >/tmp/atem-prog-npm.log 2>&1)
+    fi
+    if [ $? -ne 0 ]; then
+        osascript -e 'display notification "Service dependencies could not be installed. Opening standalone mode." with title "ATEM-PROG"' >/dev/null 2>&1 || true
+        open_standalone
+        exit 0
+    fi
 fi
 
 # Start background Node service silently if not already listening on 8993
@@ -30,6 +44,12 @@ if ! curl -sf --max-time 1 "http://127.0.0.1:8993/api/status" >/dev/null 2>&1; t
             break
         fi
     done
+fi
+
+if ! curl -sf --max-time 1 "http://127.0.0.1:8993/api/status" >/dev/null 2>&1; then
+    osascript -e 'display notification "Bridge service could not start. Opening standalone mode." with title "ATEM-PROG"' >/dev/null 2>&1 || true
+    open_standalone
+    exit 0
 fi
 
 # Open compact Companion-style Launcher window (Chrome / Edge / Brave --app, or Safari fallback)
