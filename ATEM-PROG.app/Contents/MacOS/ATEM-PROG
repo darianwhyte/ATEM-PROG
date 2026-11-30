@@ -7,10 +7,44 @@ set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/$(ls -1 "$HOME/.nvm/versions/node" 2>/dev/null | tail -n 1)/bin:$PATH"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
-APP_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+APP_DIR=""
+APP_VERSION=""
+PAYLOAD_UPDATED=0
+INSTALL_LOG="/tmp/atem-prog-npm.log"
+
+BUNDLE_PAYLOAD="$SCRIPT_DIR/../Resources/ATEM-PROG"
+if [ -d "$BUNDLE_PAYLOAD/bridge" ] && [ -f "$BUNDLE_PAYLOAD/app-version.txt" ]; then
+    APP_VERSION="$(cat "$BUNDLE_PAYLOAD/app-version.txt")"
+    APP_DIR="$HOME/Library/Application Support/ATEM-PROG"
+    INSTALLED_VERSION=""
+    if [ -f "$APP_DIR/app-version.txt" ]; then
+        INSTALLED_VERSION="$(cat "$APP_DIR/app-version.txt")"
+    fi
+    if [ ! -d "$APP_DIR/bridge" ] || [ "$INSTALLED_VERSION" != "$APP_VERSION" ]; then
+        {
+            printf 'Installing ATEM-PROG app data\nSource: %s\nTarget: %s\n' "$BUNDLE_PAYLOAD" "$APP_DIR"
+            mkdir -p "$APP_DIR"
+            cp -R "$BUNDLE_PAYLOAD/." "$APP_DIR/"
+        } > /tmp/atem-prog-app-install.log 2>&1
+        if [ $? -ne 0 ]; then
+            osascript -e 'display dialog "ATEM-PROG could not prepare its app files. Review /tmp/atem-prog-app-install.log for details." with title "ATEM-PROG" buttons {"Quit", "Open Install Log"} default button "Open Install Log"' >/dev/null 2>&1 || true
+            open /tmp/atem-prog-app-install.log
+            exit 0
+        fi
+        PAYLOAD_UPDATED=1
+    fi
+else
+    APP_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd -P)"
+    case "$SCRIPT_DIR" in
+        */AppTranslocation/*)
+            osascript -e 'display dialog "macOS is running this development app from a temporary Gatekeeper folder, which hides its project files. Use Launch-ATEM-PROG.command from the original project folder, or run xattr -dr com.apple.quarantine \"ATEM-PROG.app\" there and relaunch." with title "ATEM-PROG" buttons {"Quit"} default button "Quit"' >/dev/null 2>&1 || true
+            exit 0
+            ;;
+    esac
+fi
+
 BRIDGE_DIR="$APP_DIR/bridge"
 LAUNCHER_URL="http://127.0.0.1:8993/launcher.html"
-INSTALL_LOG="/tmp/atem-prog-npm.log"
 
 open_standalone() {
     open "$APP_DIR/ATEM-PROG.html"
@@ -39,8 +73,22 @@ if ! command -v node >/dev/null 2>&1; then
     exit 0
 fi
 
-# First-time or repair dependency install if required packages are missing
+NEEDS_INSTALL="$PAYLOAD_UPDATED"
 if [ ! -d "$BRIDGE_DIR/node_modules/ws" ] || [ ! -d "$BRIDGE_DIR/node_modules/atem-connection" ]; then
+    NEEDS_INSTALL=1
+fi
+if [ -n "$APP_VERSION" ]; then
+    INSTALLED_BRIDGE_VERSION=""
+    if [ -f "$BRIDGE_DIR/node_modules/.atem-prog-bundle-version" ]; then
+        INSTALLED_BRIDGE_VERSION="$(cat "$BRIDGE_DIR/node_modules/.atem-prog-bundle-version")"
+    fi
+    if [ "$INSTALLED_BRIDGE_VERSION" != "$APP_VERSION" ]; then
+        NEEDS_INSTALL=1
+    fi
+fi
+
+# Install service dependencies once, and again only when a release updates.
+if [ "$NEEDS_INSTALL" -eq 1 ]; then
     osascript -e 'display notification "Installing ATEM-PROG service dependencies (first run)..." with title "ATEM-PROG"' >/dev/null 2>&1 || true
     {
         printf 'ATEM-PROG dependency installation\nAPP_DIR=%s\nBRIDGE_DIR=%s\n' "$APP_DIR" "$BRIDGE_DIR"
@@ -57,6 +105,9 @@ if [ ! -d "$BRIDGE_DIR/node_modules/ws" ] || [ ! -d "$BRIDGE_DIR/node_modules/at
     if [ $? -ne 0 ]; then
         prompt_install_failure || true
         exit 0
+    fi
+    if [ -n "$APP_VERSION" ]; then
+        printf '%s\n' "$APP_VERSION" > "$BRIDGE_DIR/node_modules/.atem-prog-bundle-version"
     fi
 fi
 

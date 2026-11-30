@@ -51,7 +51,7 @@ if (Test-Path $AppBundle) {
     Copy-Item $AppBundle (Join-Path $StageDir "ATEM-PROG.app") -Recurse -Force
 }
 
-$Dirs = @("assets", "css", "js", "docs", "launcher")
+$Dirs = @("assets", "css", "js", "docs", "launcher", "Thumbnails")
 foreach ($d in $Dirs) {
     $srcDir = Join-Path $Root $d
     if (Test-Path $srcDir) {
@@ -67,7 +67,74 @@ Get-ChildItem (Join-Path $Root "bridge") | ForEach-Object {
     Copy-Item $_.FullName (Join-Path $BridgeDest $_.Name) -Recurse -Force
 }
 
-Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $ZipPath -Force
+$MacApp = Join-Path $StageDir "ATEM-PROG.app"
+if (Test-Path $MacApp) {
+    $MacPayload = Join-Path $MacApp "Contents\Resources\ATEM-PROG"
+    New-Item -ItemType Directory -Path $MacPayload -Force | Out-Null
+
+    $MacPayloadFiles = @("ATEM-PROG.html", "remote.html", "gfx-output.html", "launcher.html", "style.css")
+    foreach ($f in $MacPayloadFiles) {
+        $src = Join-Path $StageDir $f
+        if (Test-Path $src) { Copy-Item $src (Join-Path $MacPayload $f) -Force }
+    }
+
+    foreach ($d in @("assets", "css", "js", "Thumbnails")) {
+        $srcDir = Join-Path $StageDir $d
+        if (Test-Path $srcDir) { Copy-Item $srcDir (Join-Path $MacPayload $d) -Recurse -Force }
+    }
+
+    $MacBridge = Join-Path $MacPayload "bridge"
+    New-Item -ItemType Directory -Path $MacBridge -Force | Out-Null
+    Get-ChildItem (Join-Path $StageDir "bridge") | ForEach-Object {
+        if ($_.Name -eq "node_modules" -or $_.Extension -eq ".log") { return }
+        Copy-Item $_.FullName (Join-Path $MacBridge $_.Name) -Recurse -Force
+    }
+
+    $PayloadHashes = foreach ($File in Get-ChildItem -LiteralPath $MacPayload -File -Recurse | Sort-Object FullName) {
+        $RelativePath = $File.FullName.Substring($MacPayload.Length)
+        $FileHash = Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256
+        "$RelativePath`:$($FileHash.Hash)"
+    }
+    $PayloadHashInput = [Text.Encoding]::UTF8.GetBytes(($PayloadHashes -join "`n"))
+    $Sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $PayloadFingerprint = [BitConverter]::ToString($Sha256.ComputeHash($PayloadHashInput)).Replace("-", "").ToLowerInvariant()
+    }
+    finally {
+        $Sha256.Dispose()
+    }
+    [System.IO.File]::WriteAllText((Join-Path $MacPayload "app-version.txt"), "$Version-$PayloadFingerprint")
+}
+
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$ZipStream = [System.IO.File]::Open($ZipPath, [System.IO.FileMode]::Create, [System.IO.FileAccess]::ReadWrite)
+$ZipArchive = New-Object -TypeName System.IO.Compression.ZipArchive -ArgumentList @($ZipStream, [System.IO.Compression.ZipArchiveMode]::Create, $false)
+try {
+    $MacExecutableMode = [int]::Parse("81ED0000", [Globalization.NumberStyles]::HexNumber)
+    $MacExecutables = @(
+        "ATEM-PROG.app/Contents/MacOS/ATEM-PROG",
+        "Launch-ATEM-PROG.command"
+    )
+    foreach ($File in Get-ChildItem -LiteralPath $StageDir -File -Recurse -Force) {
+        $RelativePath = $File.FullName.Substring($StageDir.Length).TrimStart([char[]]@('\', '/'))
+        $EntryName = $RelativePath.Replace('\', '/')
+        $Entry = [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $ZipArchive,
+            $File.FullName,
+            $EntryName,
+            [System.IO.Compression.CompressionLevel]::Optimal
+        )
+        if ($MacExecutables -contains $EntryName) {
+            $Entry.ExternalAttributes = $MacExecutableMode
+        }
+    }
+}
+finally {
+    $ZipArchive.Dispose()
+}
+
+$ZipStream.Dispose()
 $ZipInfo = Get-Item $ZipPath
 $FileCount = (Get-ChildItem $StageDir -Recurse -File).Count
 $SizeMb = [Math]::Round($ZipInfo.Length / 1MB, 2)

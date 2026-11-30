@@ -41,7 +41,9 @@ Simply open **`ATEM-PROG.html`** in Chrome, Edge, Brave, or Safari.
 1. Install [Node.js LTS](https://nodejs.org) (`brew install node`).
 2. Double-click **`ATEM-PROG.app`** (launches silently with zero Terminal window) — drag `ATEM-PROG.app` onto your **macOS Dock** to pin it.
    - If Node.js is missing, the app offers to open the official download page or continue in standalone offline mode. Service packages are installed automatically on first launch.
-   - *(If downloaded as a ZIP rather than `git clone`, run `chmod +x "ATEM-PROG.app/Contents/MacOS/ATEM-PROG" "Launch-ATEM-PROG.command"` once.)*
+   - Packaged releases include the app's runtime files and copy them into `~/Library/Application Support/ATEM-PROG` on first launch, so Gatekeeper's temporary launch location does not hide them.
+   - For a source checkout, keep `ATEM-PROG.app` beside the project files. If macOS translocates it, use `Launch-ATEM-PROG.command` from the project folder or run `xattr -dr com.apple.quarantine "ATEM-PROG.app"` there before relaunching.
+   - *(If an archive has stripped executable permissions, run `chmod +x "ATEM-PROG.app/Contents/MacOS/ATEM-PROG" "Launch-ATEM-PROG.command"` once.)*
 
 ### iPad / Phone Touch Remote
 While the Launcher is running, open the **Touch Remote** LAN URL shown in the Launcher (e.g. `http://192.168.1.50:8993/remote.html`) on any tablet or phone on the same Wi-Fi/LAN.

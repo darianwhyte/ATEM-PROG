@@ -11,6 +11,13 @@ BRIDGE_DIR="$APP_DIR/bridge"
 LAUNCHER_URL="http://127.0.0.1:8993/launcher.html"
 INSTALL_LOG="/tmp/atem-prog-npm.log"
 
+case "$SCRIPT_DIR" in
+    */AppTranslocation/*)
+        osascript -e 'display dialog "macOS is running ATEM-PROG from a temporary Gatekeeper folder, which hides its bridge files. Quit, open Terminal in the original extracted ATEM-PROG folder, and run: xattr -dr com.apple.quarantine \"ATEM-PROG.app\". Then relaunch." with title "ATEM-PROG" buttons {"Quit"} default button "Quit"' >/dev/null 2>&1 || true
+        exit 0
+        ;;
+esac
+
 open_standalone() {
     open "$APP_DIR/ATEM-PROG.html"
 }

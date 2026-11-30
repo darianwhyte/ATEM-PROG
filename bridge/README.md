@@ -13,7 +13,7 @@ ATEM-PROG runs **100% offline** by opening `ATEM-PROG.html` directly, or with fu
 
 ## macOS Launch & Native Dock App (`ATEM-PROG.app`)
 1. Install **Node.js LTS** (`brew install node` or from [nodejs.org](https://nodejs.org)).
-2. If you copied this folder from Windows or a ZIP archive, run this **one-time** command in macOS Terminal from inside the `ATEM Prog` folder to restore execute permissions:
+2. If you copied this folder from Windows or an archive that stripped execute permissions, run this **one-time** command in macOS Terminal from inside the `ATEM Prog` folder:
    ```bash
    chmod +x "ATEM-PROG.app/Contents/MacOS/ATEM-PROG" "Launch-ATEM-PROG.command"
    ```
