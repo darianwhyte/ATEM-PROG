@@ -1332,6 +1332,13 @@ const AtemUiTestSuite = (() => {
                             assert(sentMsgs.some(m => m.cmd === "addOscTarget" && m.target?.port === 12322), "Clicking + Add dispatches addOscTarget over WS");
                             document.getElementById("btnOscSyncNow").click();
                             assert(sentMsgs.some(m => m.cmd === "syncOscFeedbackNow"), "Clicking Sync Feedback dispatches syncOscFeedbackNow over WS");
+
+                            await OverlaysUI.openConnectionsDrawer("bridge");
+                            document.getElementById("drvAtemIp").value = "10.0.0.42";
+                            document.getElementById("btnDrvConnect").click();
+                            await new Promise(resolve => setTimeout(resolve, 0));
+                            assert(sentMsgs.some(m => m.cmd === "connect" && m.ip === "10.0.0.42"), "Bridge drawer Connect button sends the entered ATEM IP");
+                            assertEqual(AtemBridge.getStatus().atemConnecting, true, "Bridge drawer shows a pending ATEM connection");
                         } finally {
                             AtemBridge._detachMockTransport();
                         }

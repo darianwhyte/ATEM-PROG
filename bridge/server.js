@@ -691,7 +691,8 @@ async function handleHttpRequest(req, res) {
         const normResolved = caseInsensitive ? resolved.toLowerCase() : resolved;
         const normRoot = caseInsensitive ? (APP_ROOT + path.sep).toLowerCase() : (APP_ROOT + path.sep);
         const normBridgeDir = caseInsensitive ? path.join(APP_ROOT, "bridge").toLowerCase() : path.join(APP_ROOT, "bridge");
-        if (!normResolved.startsWith(normRoot) || normResolved === normBridgeDir || normResolved.includes(`${path.sep}bridge${path.sep}`)) {
+        const normBridgePrefix = `${normBridgeDir}${path.sep}`;
+        if (!normResolved.startsWith(normRoot) || normResolved === normBridgeDir || normResolved.startsWith(normBridgePrefix)) {
             res.writeHead(403);
             res.end("Forbidden");
             return;

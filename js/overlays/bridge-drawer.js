@@ -155,6 +155,7 @@ function renderCompanionOscCardHtml(esc, b = {}) {
 
 function renderBridgeTabHtml(b, esc, proMode) {
     const cat = getBridgeSyncCatalog(b);
+    const bridgeAvailable = typeof AtemBridge !== "undefined";
     const meSelected = getSelectedChildren(syncSel.mixEffects, syncSel.meIndices, cat.meList.map(w => w.resourceId));
     const ssSelected = getSelectedChildren(syncSel.superSources, syncSel.ssIndices, cat.ssList.map(w => w.resourceId));
     const dskSelected = getSelectedChildren(syncSel.dsks, syncSel.dskIndices, cat.dskList.map(d => d.id));
@@ -165,10 +166,12 @@ function renderBridgeTabHtml(b, esc, proMode) {
     return `
         <div class="field-row" style="justify-content:space-between;">
             <span class="section-label">Connection Status</span>
-            <span class="badge ${b.atemConnected ? "green" : (b.bridgeOpen ? "cyan" : "")}">
-                ${b.atemConnected ? `Connected · ${esc(b.atemProduct || b.atemIp)}` : (b.bridgeOpen ? "Bridge Online" : "Offline")}
+            <span class="badge ${b.atemConnected ? "green" : (b.atemConnecting || b.bridgeOpen ? "cyan" : "")}">
+                ${b.atemConnected ? `Connected · ${esc(b.atemProduct || b.atemIp)}` : (b.atemConnecting ? `Connecting · ${esc(b.atemIp || "ATEM")}` : (b.bridgeOpen ? "Bridge Online" : "Offline"))}
             </span>
         </div>
+
+        ${bridgeAvailable ? "" : `<div class="muted" role="status" style="font-size:11px;">Hardware bridge did not load. Open the app through its launcher, or check the browser console for a module-loading error.</div>`}
 
         <div class="field-row">
             <button class="btn btn-accent-soft" id="btnDrvScan" style="flex:1;" ${b.isDiscovering ? "disabled" : ""}>
@@ -202,7 +205,7 @@ function renderBridgeTabHtml(b, esc, proMode) {
         </div>
 
         <div class="field-row">
-            <button class="btn btn-primary" id="btnDrvConnect" style="flex:1;">Connect</button>
+            <button class="btn btn-primary" id="btnDrvConnect" style="flex:1;" ${!bridgeAvailable || b.atemConnecting ? "disabled" : ""}>${b.atemConnecting ? "Connecting..." : "Connect"}</button>
             <button class="btn" id="btnDrvDisconnect" ${b.bridgeOpen || b.atemConnected ? "" : "disabled"}>Disconnect</button>
         </div>
 
@@ -408,7 +411,13 @@ function wireBridgeTab(root, ctx) {
         });
     });
     root.querySelector("#btnDrvConnect")?.addEventListener("click", () => {
-        AtemBridge.connect(urlEl?.value, ipEl?.value);
+        if (typeof AtemBridge === "undefined") {
+            AppUI.toast?.("Hardware bridge did not load. Open the app through its launcher and reload.", "err");
+            return;
+        }
+        Promise.resolve(AtemBridge.connect(urlEl?.value, ipEl?.value)).catch(err => {
+            AppUI.toast?.(`Unable to start ATEM connection: ${err?.message || err}`, "err");
+        });
     });
     root.querySelector("#btnDrvDisconnect")?.addEventListener("click", () => AtemBridge.disconnect());
     root.querySelector("#chkDrvLiveSync")?.addEventListener("change", (e) => AtemBridge.setLiveSync(e.target.checked));

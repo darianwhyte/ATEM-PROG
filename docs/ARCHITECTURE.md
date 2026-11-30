@@ -1,6 +1,6 @@
 # 1. Programming Architecture & Core Engine
 
-ATEM-PROG uses a **zero-build hybrid architecture** combining ordered classic IIFE scripts and native browser ES Modules (`<script type="module">` that also bind to `window.*` globals). Loading scripts in dependency order via `ATEM-PROG.html` eliminates bundler overhead, works over both `file://` and `http://`, and allows core engine modules to run headlessly inside Node.js (`tests/run-tests.js`) as well as in Chromium/Edge/Safari.
+ATEM-PROG uses a **zero-build hybrid architecture** combining ordered classic IIFE scripts and native browser ES Modules (`<script type="module">` that also bind to `window.*` globals). The live bridge and browser test suite require `http://` because they use ES modules and WebSockets; opening the HTML directly via `file://` is only suitable for offline show editing. Core engine modules also run headlessly inside Node.js (`tests/run-tests.js`) and in Chromium/Edge/Safari.
 
 ---
 

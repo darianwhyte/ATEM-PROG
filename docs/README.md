@@ -21,8 +21,8 @@ ATEM-PROG is a zero-build, vanilla JavaScript + HTML5 Canvas virtual **Blackmagi
 ## Quick Start
 
 ### Option A — Offline Studio Only (No Node Required)
-Open `ATEM-PROG.html` directly in Chromium/Edge/Firefox/Safari.  
-All switching, Compose editing, Broadcast GFX preview, Cue Stack, Macro programming, XML/JSON import/export, and `localStorage`/IndexedDB autosave work 100% locally with no backend.
+Open `ATEM-PROG.html` directly in Chromium/Edge/Firefox/Safari for offline show editing.  
+Live ATEM hardware, bridge controls, and the browser test suite require the local service because they use ES modules and a WebSocket connection. Launch through `Launch-ATEM-PROG.command` or `ATEM-PROG.app` on macOS, or `Launch-ATEM-PROG.bat` / `ATEM-PROG.exe` on Windows.
 
 ### Option B — Full Studio + Live ATEM Hardware Bridge + LAN Remote + Companion/OSC API
 Launch on **Windows** (`Launch-ATEM-PROG.bat` or `ATEM-PROG.exe`), **macOS** (`Launch-ATEM-PROG.command` or `ATEM-PROG.app`), or manually run `node bridge/server.js`.

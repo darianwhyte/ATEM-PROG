@@ -531,14 +531,15 @@ const AtemBridge = (() => {
         atemIp = String(ip || "192.168.1.240").trim();
         savePrefs();
 
+        isAtemConnecting = true;
+        emit({ notice: `Connecting to ATEM at ${atemIp}...` });
+
         const ok = await ensureSocket(bridgeUrl);
         if (!ok) {
             isAtemConnecting = false;
-            emit({ error: `Cannot reach local bridge at ${bridgeUrl}. Start via Launch-ATEM-PROG.bat first.` });
+            emit({ error: `Cannot reach local bridge at ${bridgeUrl}. Start ATEM-PROG from its launcher first.` });
             return false;
         }
-        isAtemConnecting = true;
-        emit({ notice: `Connecting to ATEM at ${atemIp}...` });
         if (!send({ cmd: "connect", ip: atemIp })) {
             isAtemConnecting = false;
             emit({ error: "The local bridge disconnected before the connect request was sent. Please try again." });

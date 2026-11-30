@@ -8,7 +8,7 @@ const assert = require("assert");
 const path = require("path");
 const dgram = require("dgram");
 const { EventEmitter } = require("events");
-const { Readable } = require("stream");
+const { Readable, Writable } = require("stream");
 const {
     buildCompactHardwareSnapshotFor,
     executeAtemCommand,
@@ -1179,6 +1179,35 @@ async function runBridgeTests() {
             bridgePkgRes
         );
         assert.strictEqual(bridgePkgRes.statusCode, 403, "Case-insensitive bridge/ directory access blocked with 403");
+
+        const createStaticRes = () => {
+            const res = new Writable({
+                write(chunk, encoding, callback) {
+                    res.body += chunk.toString();
+                    callback();
+                }
+            });
+            res.statusCode = 0;
+            res.headers = {};
+            res.body = "";
+            res.writeHead = (code, headers = {}) => {
+                res.statusCode = code;
+                res.headers = headers;
+            };
+            return res;
+        };
+        const syncOutRes = createStaticRes();
+        const syncOutFinished = new Promise((resolve, reject) => {
+            syncOutRes.once("finish", resolve);
+            syncOutRes.once("error", reject);
+        });
+        await handleHttpRequest(
+            createHttpReq("/js/bridge/sync-out.js", "GET", { host: "127.0.0.1:8993" }),
+            syncOutRes
+        );
+        await syncOutFinished;
+        assert.strictEqual(syncOutRes.statusCode, 200, "Client bridge modules under js/bridge are served");
+        assert(syncOutRes.body.includes("uploadMediaToAtem"), "Served the requested client bridge module");
     }
 
     console.log("  [PASS] Bridge server commands, scaling, SS batch coalescing, 2-way feedback & audio verified\n");

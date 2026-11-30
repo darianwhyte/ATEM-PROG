@@ -100,7 +100,9 @@ const AtemSyncTestSuite = (() => {
                         };
                         AtemBridge._attachMockTransport(mockWs, { connected: false, liveSync: false });
                         try {
-                            assertEqual(await AtemBridge.connect(undefined, "10.0.0.42"), true, "Connect request is sent");
+                            const connectPromise = AtemBridge.connect(undefined, "10.0.0.42");
+                            assertEqual(AtemBridge.getStatus().atemConnecting, true, "Connect shows pending state before the bridge handshake completes");
+                            assertEqual(await connectPromise, true, "Connect request is sent");
                             assertEqual(sent.find(msg => msg.cmd === "connect")?.ip, "10.0.0.42", "Selected ATEM IP is sent");
                             assertEqual(AtemBridge.getStatus().atemConnecting, true, "Connect enters pending state");
 

@@ -178,6 +178,15 @@
 
 <script type="module">
     async function executeTests() {
+        if (typeof window.AtemBridge === "undefined") {
+            const summary = document.getElementById("summary");
+            summary.className = "summary bad";
+            summary.textContent = location.protocol === "file:"
+                ? "AtemBridge could not load from file://. Open tests.html through the ATEM-PROG launcher or a local HTTP server."
+                : "AtemBridge did not load. Check the browser console for module-loading errors, then reload from the ATEM-PROG launcher.";
+            return;
+        }
+
         // Snapshot ALL atem_prog_* / atemProg_* localStorage keys so running tests never alters user's real show or layouts!
         const backup = new Map();
         for (let i = 0; i < localStorage.length; i++) {
