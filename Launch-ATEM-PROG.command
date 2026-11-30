@@ -9,6 +9,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 APP_DIR="$SCRIPT_DIR"
 BRIDGE_DIR="$APP_DIR/bridge"
 LAUNCHER_URL="http://127.0.0.1:8993/launcher.html"
+INSTALL_LOG="/tmp/atem-prog-npm.log"
 
 open_standalone() {
     open "$APP_DIR/ATEM-PROG.html"
@@ -25,8 +26,9 @@ prompt_missing_node() {
 
 prompt_install_failure() {
     local answer
-    answer="$(osascript -e 'set answer to button returned of (display dialog "ATEM-PROG could not install its service packages. Check your internet connection and try again. Details are shown in Terminal." with title "ATEM-PROG" buttons {"Quit", "Offline Mode"} default button "Offline Mode")')" || return 1
+    answer="$(osascript -e 'set answer to button returned of (display dialog "ATEM-PROG could not install its service packages. Review /tmp/atem-prog-npm.log for the app and bridge paths and the exact error." with title "ATEM-PROG" buttons {"Quit", "Offline Mode", "Open Install Log"} default button "Open Install Log")')" || return 1
     case "$answer" in
+        "Open Install Log") open "$INSTALL_LOG" ;;
         "Offline Mode") open_standalone ;;
     esac
 }
@@ -41,10 +43,17 @@ fi
 
 if [ ! -d "$BRIDGE_DIR/node_modules/ws" ] || [ ! -d "$BRIDGE_DIR/node_modules/atem-connection" ]; then
     echo "First-time setup: installing ATEM-PROG service dependencies..."
+    {
+        printf 'ATEM-PROG dependency installation\nAPP_DIR=%s\nBRIDGE_DIR=%s\n' "$APP_DIR" "$BRIDGE_DIR"
+        printf 'Node: '
+        node --version
+        printf 'npm: '
+        npm --version
+    } > "$INSTALL_LOG" 2>&1
     if [ -f "$BRIDGE_DIR/package-lock.json" ]; then
-        (cd "$BRIDGE_DIR" && npm ci --no-audit --no-fund)
+        (cd "$BRIDGE_DIR" && npm ci --no-audit --no-fund) >> "$INSTALL_LOG" 2>&1
     else
-        (cd "$BRIDGE_DIR" && npm install --no-audit --no-fund)
+        (cd "$BRIDGE_DIR" && npm install --no-audit --no-fund) >> "$INSTALL_LOG" 2>&1
     fi
     if [ $? -ne 0 ]; then
         prompt_install_failure || true
