@@ -97,7 +97,7 @@ const ViewStart = (() => {
                                 <div class="field-row" style="justify-content:space-between; margin-bottom:8px;">
                                     <span class="section-label">1 · Connect to ATEM on Network</span>
                                     <span class="badge ${bridge.atemConnected ? "green" : (bridge.bridgeOpen ? "cyan" : "")}">
-                                        ${bridge.atemConnected ? "Connected" : (bridge.bridgeOpen ? "Bridge Ready" : "Offline")}
+                                        ${bridge.atemConnected ? "Connected" : (bridge.atemConnecting ? "Connecting..." : (bridge.bridgeOpen ? "Bridge Ready" : "Offline"))}
                                     </span>
                                 </div>
 
@@ -129,7 +129,7 @@ const ViewStart = (() => {
 
                                 <div class="field-row" style="margin-top:8px;">
                                     <input type="text" id="txtWizardIp" value="${esc(manualIp)}" placeholder="192.168.1.240" class="mono">
-                                    <button class="btn" id="btnWizardConnectIp">${bridge.atemConnected ? "Reconnect" : "Connect"}</button>
+                                    <button class="btn" id="btnWizardConnectIp">${bridge.atemConnecting ? "Connecting..." : (bridge.atemConnected ? "Reconnect" : "Connect")}</button>
                                 </div>
 
                                 ${bridge.atemConnected ? `

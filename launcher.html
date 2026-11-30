@@ -153,7 +153,11 @@
     const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
     let ws = null;
     let wsRetryTimer = null;
+    const queuedWsCommands = [];
     let statusData = null;
+    let atemActionMessage = "";
+    let atemActionClass = "";
+    let atemActionTitle = "";
 
     function esc(val) {
         return String(val ?? "")
@@ -168,6 +172,17 @@
         const m = Math.floor(sec / 60);
         const s = sec % 60;
         return m > 0 ? `${m}m ${s}s` : `${s}s`;
+    }
+
+    function showAtemAction(message, badgeClass = "", title = "") {
+        atemActionMessage = message;
+        atemActionClass = badgeClass;
+        atemActionTitle = title;
+        const badge = document.getElementById("atemBadge");
+        badge.textContent = message;
+        badge.className = `badge ${badgeClass}`.trim();
+        if (title) badge.title = title;
+        else badge.removeAttribute("title");
     }
 
     function copyText(text, btn) {
@@ -208,11 +223,12 @@
 
             const atemBadge = document.getElementById("atemBadge");
             if (data.atem?.connected) {
-                atemBadge.textContent = `● ${data.atem.product || data.atem.ip}`;
-                atemBadge.className = "badge green";
+                showAtemAction(`● ${data.atem.product || data.atem.ip}`, "green");
+                atemActionMessage = "";
+                atemActionClass = "";
+                atemActionTitle = "";
             } else {
-                atemBadge.textContent = "No Hardware Connected";
-                atemBadge.className = "badge";
+                showAtemAction(atemActionMessage || "No Hardware Connected", atemActionClass, atemActionTitle);
             }
 
             const listEl = document.getElementById("lanUrlList");
@@ -263,6 +279,7 @@
 
     function connectLauncherWs() {
         if (wsRetryTimer) { clearTimeout(wsRetryTimer); wsRetryTimer = null; }
+        if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
         if (ws) {
             const old = ws;
             ws = null;
@@ -276,11 +293,29 @@
             wsRetryTimer = setTimeout(connectLauncherWs, 2000);
             return;
         }
+        sock.addEventListener("open", () => {
+            if (sock !== ws) return;
+            while (queuedWsCommands.length && sock.readyState === 1) {
+                const command = queuedWsCommands.shift();
+                try {
+                    sock.send(JSON.stringify(command));
+                    showAtemAction(
+                        command.cmd === "discover" ? "Scanning LAN..." : `Connecting to ${command.ip || "ATEM"}...`,
+                        "cyan"
+                    );
+                } catch {
+                    queuedWsCommands.unshift(command);
+                    sock.close();
+                    break;
+                }
+            }
+        });
         sock.addEventListener("message", (ev) => {
             if (sock !== ws) return;
             try {
                 const msg = JSON.parse(ev.data);
                 if (msg.type === "discovered") {
+                    showAtemAction("");
                     const box = document.getElementById("discoveredBox");
                     if (!msg.devices?.length) {
                         box.innerHTML = `<div class="muted" style="font-size:11px;">No ATEMs advertised via mDNS — enter IP manually.</div>`;
@@ -295,6 +330,16 @@
                             btn.addEventListener("click", () => connectIp(btn.dataset.connectIp));
                         });
                     }
+                    pollStatus();
+                } else if (msg.type === "connecting") {
+                    showAtemAction(`Connecting to ${msg.ip || "ATEM"}...`, "cyan");
+                } else if (msg.type === "status" && msg.connected) {
+                    showAtemAction(`● ${msg.product || msg.ip || "ATEM"}`, "green");
+                    atemActionMessage = "";
+                    atemActionClass = "";
+                    atemActionTitle = "";
+                } else if (msg.type === "error") {
+                    showAtemAction("ATEM action failed", "red", String(msg.message || "ATEM action failed"));
                 }
             } catch {}
         });
@@ -313,11 +358,23 @@
 
     function sendWsCommand(payload) {
         if (ws && ws.readyState === 1) {
-            ws.send(JSON.stringify(payload));
-            return true;
+            try {
+                ws.send(JSON.stringify(payload));
+                showAtemAction(
+                    payload.cmd === "discover" ? "Scanning LAN..." : `Connecting to ${payload.ip || "ATEM"}...`,
+                    "cyan"
+                );
+                return true;
+            } catch {
+                const old = ws;
+                ws = null;
+                try { old.close(); } catch {}
+            }
         }
+        queuedWsCommands.push(payload);
         connectLauncherWs();
-        return false;
+        showAtemAction(payload.cmd === "discover" ? "Scan queued..." : "Connect queued...", "cyan");
+        return true;
     }
 
     function connectIp(ip) {

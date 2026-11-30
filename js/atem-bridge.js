@@ -43,6 +43,7 @@ const AtemBridge = (() => {
     let hardwareClips = [];
     let oscTargets = [];
     let isDiscovering = false;
+    let isAtemConnecting = false;
     let _applyingHardwareEcho = false;
     let _pendingDiscoverResolve = null;
     let _pubTimer = null;
@@ -243,15 +244,20 @@ const AtemBridge = (() => {
             hardwareStills: hardwareStills.map(s => ({ ...s })),
             hardwareClips: hardwareClips.map(c => ({ ...c })),
             oscTargets: oscTargets.map(t => ({ ...t })),
-            isDiscovering
+            isDiscovering,
+            atemConnecting: isAtemConnecting
         };
     }
 
     function send(payload) {
         const isOpen = !!ws && (ws.readyState === 1 || (typeof WebSocket !== "undefined" && ws.readyState === WebSocket.OPEN));
         if (!isOpen) return false;
-        ws.send(JSON.stringify(payload));
-        return true;
+        try {
+            ws.send(JSON.stringify(payload));
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     function notifyUI(reason = "bridge") {
@@ -305,11 +311,17 @@ const AtemBridge = (() => {
 
     function handleSocketMessage(msg) {
         if (!msg || typeof msg !== "object") return;
-        if (msg.type === "status") {
+        if (msg.type === "connecting") {
+            isAtemConnecting = true;
+            emit();
+        } else if (msg.type === "status") {
             atemConnected = !!msg.connected;
             atemProduct = msg.product || "";
             if (msg.ip) atemIp = msg.ip;
-            emit({ notice: atemConnected ? `Connected: ${atemProduct}` : "Local bridge ready" });
+            if (atemConnected) isAtemConnecting = false;
+            emit(isAtemConnecting ? {} : {
+                notice: atemConnected ? `Connected: ${atemProduct}` : "Local bridge ready"
+            });
         } else if (msg.type === "discovered") {
             isDiscovering = false;
             discoveredDevices = Array.isArray(msg.devices) ? msg.devices : [];
@@ -398,6 +410,7 @@ const AtemBridge = (() => {
         } else if (msg.type === "scanInputsComplete") {
             emit({ notice: `Captured ${msg.count || 0} input thumbnail(s) via ATEM Program.` });
         } else if (msg.type === "error") {
+            isAtemConnecting = false;
             emit({ error: msg.message });
         }
     }
@@ -446,9 +459,12 @@ const AtemBridge = (() => {
 
             sock.addEventListener("close", () => {
                 if (sock !== ws) { finish(false); return; }
+                const hadPendingDiscover = !!_pendingDiscoverResolve;
+                const wasConnecting = isAtemConnecting;
                 bridgeOpen = false;
                 atemConnected = false;
                 atemProduct = "";
+                isAtemConnecting = false;
                 isDiscovering = false;
                 ws = null;
                 if (_pendingDiscoverResolve) {
@@ -456,7 +472,13 @@ const AtemBridge = (() => {
                     _pendingDiscoverResolve = null;
                     res([]);
                 }
-                emit();
+                if (hadPendingDiscover) {
+                    emit({ error: "The local bridge disconnected during the network scan. Please try again." });
+                } else if (wasConnecting) {
+                    emit({ error: "The local bridge disconnected while connecting to the ATEM." });
+                } else {
+                    emit();
+                }
                 finish(false);
             });
 
@@ -477,7 +499,13 @@ const AtemBridge = (() => {
         }
         return new Promise((resolve) => {
             _pendingDiscoverResolve = resolve;
-            send({ cmd: "discover", timeoutMs: 2200 });
+            if (!send({ cmd: "discover", timeoutMs: 2200 })) {
+                _pendingDiscoverResolve = null;
+                isDiscovering = false;
+                emit({ error: "The local bridge disconnected before the scan request was sent. Please try again." });
+                resolve([]);
+                return;
+            }
             setTimeout(() => {
                 if (_pendingDiscoverResolve === resolve) {
                     _pendingDiscoverResolve = null;
@@ -496,11 +524,17 @@ const AtemBridge = (() => {
 
         const ok = await ensureSocket(bridgeUrl);
         if (!ok) {
+            isAtemConnecting = false;
             emit({ error: `Cannot reach local bridge at ${bridgeUrl}. Start via Launch-ATEM-PROG.bat first.` });
             return false;
         }
+        isAtemConnecting = true;
         emit({ notice: `Connecting to ATEM at ${atemIp}...` });
-        send({ cmd: "connect", ip: atemIp });
+        if (!send({ cmd: "connect", ip: atemIp })) {
+            isAtemConnecting = false;
+            emit({ error: "The local bridge disconnected before the connect request was sent. Please try again." });
+            return false;
+        }
         return true;
     }
 
@@ -514,6 +548,7 @@ const AtemBridge = (() => {
         bridgeOpen = false;
         atemConnected = false;
         atemProduct = "";
+        isAtemConnecting = false;
         hardwareStills = [];
         hardwareClips = [];
         emit();
@@ -678,6 +713,7 @@ const AtemBridge = (() => {
         ws = mockWs;
         bridgeOpen = true;
         atemConnected = !!connected;
+        isAtemConnecting = false;
         liveSyncEnabled = !!liveSync;
         atemProduct = product;
         ensureEngineSubscription();
@@ -689,6 +725,7 @@ const AtemBridge = (() => {
         ws = null;
         bridgeOpen = false;
         atemConnected = false;
+        isAtemConnecting = false;
         liveSyncEnabled = false;
         atemProduct = "";
         hardwareStills = [];

@@ -58,6 +58,61 @@ const AtemSyncTestSuite = (() => {
 
     const suites = [
         {
+            name: "ATEM Bridge Connection Feedback",
+            tests: [
+                {
+                    name: "connect sends the selected IP and reflects server connection progress",
+                    async fn() {
+                        const sent = [];
+                        const mockWs = {
+                            readyState: 1,
+                            send(raw) { sent.push(JSON.parse(raw)); },
+                            close() { this.readyState = 3; }
+                        };
+                        AtemBridge._attachMockTransport(mockWs, { connected: false, liveSync: false });
+                        try {
+                            assertEqual(await AtemBridge.connect(undefined, "10.0.0.42"), true, "Connect request is sent");
+                            assertEqual(sent.find(msg => msg.cmd === "connect")?.ip, "10.0.0.42", "Selected ATEM IP is sent");
+                            assertEqual(AtemBridge.getStatus().atemConnecting, true, "Connect enters pending state");
+
+                            AtemBridge._handleMockMessage({ type: "status", connected: false, ip: "10.0.0.42" });
+                            assertEqual(AtemBridge.getStatus().atemConnecting, true, "Disconnect status during reconnect keeps pending state");
+                            AtemBridge._handleMockMessage({ type: "status", connected: true, ip: "10.0.0.42", product: "Mock ATEM" });
+                            assertEqual(AtemBridge.getStatus().atemConnecting, false, "Successful connection clears pending state");
+                        } finally {
+                            AtemBridge._detachMockTransport();
+                        }
+                    }
+                },
+                {
+                    name: "scan and connect report commands lost when the WebSocket send fails",
+                    async fn() {
+                        const received = [];
+                        const unsubscribe = AtemBridge.subscribe(ev => received.push(ev));
+                        const mockWs = {
+                            readyState: 1,
+                            send() { throw new Error("mock send failure"); },
+                            close() { this.readyState = 3; }
+                        };
+                        AtemBridge._attachMockTransport(mockWs, { connected: false, liveSync: false });
+                        try {
+                            assertEqual(await AtemBridge.connect(undefined, "10.0.0.99"), false, "Failed connect send returns false");
+                            assert(received.some(ev => ev.error?.includes("connect request was sent")), "Failed connect send is surfaced to the UI");
+                            assertEqual(AtemBridge.getStatus().atemConnecting, false, "Failed connect clears connecting state");
+
+                            received.length = 0;
+                            assertEqual((await AtemBridge.discoverDevices()).length, 0, "Failed scan send returns no devices");
+                            assert(received.some(ev => ev.error?.includes("scan request was sent")), "Failed scan send is surfaced to the UI");
+                            assertEqual(AtemBridge.getStatus().isDiscovering, false, "Failed scan clears scanning state");
+                        } finally {
+                            unsubscribe();
+                            AtemBridge._detachMockTransport();
+                        }
+                    }
+                }
+            ]
+        },
+        {
             name: "17. Sync E2E: SuperSource Animation Streaming, T-Bar Scrub & Echo Guard",
             tests: [
                 {

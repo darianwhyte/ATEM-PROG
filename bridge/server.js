@@ -791,6 +791,7 @@ hardwareAtem.on("connected", () => {
     soakMetrics.lastHardwareStateAt = Date.now();
     startDurationPolling();
     console.log(`[ATEM Bridge] Connected to ${currentIp} (${hardwareAtem.state?.info?.productIdentifier || "ATEM"})`);
+    addLog(`Connected to ATEM at ${currentIp}.`);
     broadcast({
         type: "status",
         connected: true,
@@ -811,6 +812,7 @@ hardwareAtem.on("disconnected", () => {
     ssBatchPending.clear();
     pendingClipUploads.clear();
     console.log("[ATEM Bridge] Disconnected from ATEM.");
+    addLog("Disconnected from ATEM.");
     broadcast({ type: "status", connected: false, ip: currentIp, product: "" });
     emitFeedbackUpdate({ statusChanged: true });
 });
@@ -818,6 +820,7 @@ hardwareAtem.on("disconnected", () => {
 hardwareAtem.on("error", (err) => {
     soakMetrics.lastAtemError = String(err?.message || err);
     console.error("[ATEM Bridge] Error:", err);
+    addLog(`ATEM connection error: ${String(err?.message || err)}`);
     broadcast({ type: "error", message: String(err?.message || err) });
 });
 
@@ -1037,6 +1040,8 @@ async function handleCommand(ws, msg) {
         const ip = String(msg.ip || "").trim();
         if (!ip) return ws.send(JSON.stringify({ type: "error", message: "Missing ATEM IP address." }));
         currentIp = ip;
+        addLog(`Connecting to ATEM at ${ip}...`);
+        broadcast({ type: "connecting", ip });
         try {
             await hardwareAtem.disconnect().catch(() => {});
             busMappingStore.clear();
@@ -1046,7 +1051,9 @@ async function handleCommand(ws, msg) {
             attachRawBusMappingInterceptor();
             await hardwareAtem.connect(ip);
         } catch (err) {
-            ws.send(JSON.stringify({ type: "error", message: `Connect failed: ${err.message}` }));
+            const message = `Connect failed: ${String(err?.message || err)}`;
+            addLog(message);
+            ws.send(JSON.stringify({ type: "error", message }));
         }
         return;
     }
