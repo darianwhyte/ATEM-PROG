@@ -15,8 +15,26 @@ open_standalone() {
     open "$APP_DIR/ATEM-PROG.html"
 }
 
+prompt_missing_node() {
+    local answer
+    answer="$(osascript -e 'set answer to button returned of (display dialog "The ATEM-PROG Launcher needs Node.js to start its local service. Install Node.js LTS, then open ATEM-PROG again, or continue in offline mode." with title "ATEM-PROG" buttons {"Quit", "Offline Mode", "Get Node.js"} default button "Get Node.js")')" || return 1
+    case "$answer" in
+        "Get Node.js") open "https://nodejs.org/en/download/" ;;
+        "Offline Mode") open_standalone ;;
+    esac
+}
+
+prompt_install_failure() {
+    local answer
+    answer="$(osascript -e 'set answer to button returned of (display dialog "ATEM-PROG could not install its service packages. Check your internet connection and review /tmp/atem-prog-npm.log, then try again." with title "ATEM-PROG" buttons {"Quit", "Offline Mode", "Open Install Log"} default button "Open Install Log")')" || return 1
+    case "$answer" in
+        "Open Install Log") open /tmp/atem-prog-npm.log ;;
+        "Offline Mode") open_standalone ;;
+    esac
+}
+
 if ! command -v node >/dev/null 2>&1; then
-    open_standalone
+    prompt_missing_node || true
     exit 0
 fi
 
@@ -29,8 +47,7 @@ if [ ! -d "$BRIDGE_DIR/node_modules/ws" ] || [ ! -d "$BRIDGE_DIR/node_modules/at
         (cd "$BRIDGE_DIR" && npm install --no-audit --no-fund >/tmp/atem-prog-npm.log 2>&1)
     fi
     if [ $? -ne 0 ]; then
-        osascript -e 'display notification "Service dependencies could not be installed. Opening standalone mode." with title "ATEM-PROG"' >/dev/null 2>&1 || true
-        open_standalone
+        prompt_install_failure || true
         exit 0
     fi
 fi

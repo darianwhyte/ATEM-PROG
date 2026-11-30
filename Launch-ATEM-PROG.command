@@ -14,12 +14,28 @@ open_standalone() {
     open "$APP_DIR/ATEM-PROG.html"
 }
 
+prompt_missing_node() {
+    local answer
+    answer="$(osascript -e 'set answer to button returned of (display dialog "The ATEM-PROG Launcher needs Node.js to start its local service. Install Node.js LTS, then open ATEM-PROG again, or continue in offline mode." with title "ATEM-PROG" buttons {"Quit", "Offline Mode", "Get Node.js"} default button "Get Node.js")')" || return 1
+    case "$answer" in
+        "Get Node.js") open "https://nodejs.org/en/download/" ;;
+        "Offline Mode") open_standalone ;;
+    esac
+}
+
+prompt_install_failure() {
+    local answer
+    answer="$(osascript -e 'set answer to button returned of (display dialog "ATEM-PROG could not install its service packages. Check your internet connection and try again. Details are shown in Terminal." with title "ATEM-PROG" buttons {"Quit", "Offline Mode"} default button "Offline Mode")')" || return 1
+    case "$answer" in
+        "Offline Mode") open_standalone ;;
+    esac
+}
+
 # Ensure the bundled macOS .app is also executable
 chmod +x "$APP_DIR/ATEM-PROG.app/Contents/MacOS/ATEM-PROG" 2>/dev/null || true
 
 if ! command -v node >/dev/null 2>&1; then
-    echo "Node.js not found — opening ATEM-PROG in standalone offline mode..."
-    open_standalone
+    prompt_missing_node || true
     exit 0
 fi
 
@@ -31,8 +47,7 @@ if [ ! -d "$BRIDGE_DIR/node_modules/ws" ] || [ ! -d "$BRIDGE_DIR/node_modules/at
         (cd "$BRIDGE_DIR" && npm install --no-audit --no-fund)
     fi
     if [ $? -ne 0 ]; then
-        echo "Dependency setup failed — opening ATEM-PROG in standalone offline mode."
-        open_standalone
+        prompt_install_failure || true
         exit 0
     fi
 fi
