@@ -1,9 +1,11 @@
 // =========================================================================
-// LIVE VIDEO CAPTURE & MULTI-VIEW GRID SLICER (js/live-video.js)
-// Zero-dependency browser capture via getUserMedia (USB-C / HDMI-SDI capture):
-// - Single-Input Mode: feeds live video into any Input 1..N + 1-click thumbnail
-// - Multi-View Slicer Mode: slices an incoming ATEM Multi-View capture feed
-//   into live moving video for EVERY mapped Input 1..N + 1-click Snap All!
+// LIVE VIDEO CAPTURE AND MULTIVIEW SLICER (js/live-video.js)
+// Owner: local capture sources. Acquires USB/HDMI/WebRTC video, assigns single-input previews, slices an ATEM MultiView feed, and captures thumbnails.
+// Exports/entry points: global `LiveVideoManager` for device discovery, start/stop, slicing, status, and snapshot calls.
+// Load: classic script in a secure browser context; requires user-granted camera capture plus hidden/live `<video>` and canvas support.
+// State/resources: owns a MediaStream and device/video references; mutates input thumbnail/live-video resources and may allocate canvas pixels.
+// Flow: Capture drawer requests a device/feed, manager routes frames into input resources; canvas renderers read live `<video>` elements until capture stops.
+// Troubleshoot: check browser permission/device labels and active track readiness, then MultiView crop geometry or thumbnail canvas errors.
 // =========================================================================
 
 const LiveVideoManager = (() => {

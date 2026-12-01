@@ -1,5 +1,11 @@
 // =========================================================================
-// ATEM ETHERNET BRIDGE & COMPANION/OSC DRAWER (js/overlays/bridge-drawer.js)
+// BRIDGE, SYNC, COMPANION, AND OSC DRAWER (js/overlays/bridge-drawer.js)
+// Owner: connection control UI. Presents bridge status/connect/discover, selective/full pull/push, hardware sync, macro fetch, and OSC feedback targets.
+// Exports/entry points: ESM `renderConnectionsDrawer` and local drawer event/helpers used by the overlays coordinator.
+// Load: ESM after `AtemBridge`, state/profile, `AppUI`; connection operations require the Node bridge and LAN browser access.
+// State/resources: owns expanded-sync selection toggles and drawer UI state; bridge operations read/replace canonical state through AtemBridge.
+// Flow: drawer action -> AtemBridge connect/pull/push/selective command -> status redraw/toast -> hardware sync-in/out updates the Studio state.
+// Troubleshoot: inspect bridge status/URL and profile selection first, then sync selection payload, request errors, and WebSocket reconnection.
 // =========================================================================
 
 const syncExpanded = { me: false, ss: false, dsk: false, mv: false, stills: false, clips: false };

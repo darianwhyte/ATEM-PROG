@@ -1,11 +1,11 @@
 // =========================================================================
-// VIEW 0: START & SETUP WIZARD (js/ui/view-start.js)
-// Clean, skippable project onboarding:
-//   - Resume last show in 1 click
-//   - Discover ATEM switchers on LAN (mDNS) -> Connect -> Pull / Push Config
-//   - Import existing ATEM XML / ZIP / Backup Folder
-//   - Create New Show with Project Name, Model, Video Standard & Editable
-//     Real-World Templates (Blank, Corporate w/ Mix-Minus + Foldback, Podcast, Event)
+// START AND SETUP WIZARD (js/ui/view-start.js)
+// Owner: project onboarding. Presents resume/new/import flows, LAN bridge discovery/connect, profile/video mode selection, and show template application.
+// Exports/entry points: global `ViewStart` rendered and wired by `AppUI`.
+// Load: classic script after state/templates/storage/bridge; discovery/connect paths require the HTTP bridge and browser permission for file selection.
+// State/resources: creates/resets project metadata and delegates state replacement, template, storage, import, and bridge operations to their owners.
+// Flow: user selects resume/new/import -> configure profile/template -> hydrate state -> navigate to the requested Studio workspace.
+// Troubleshoot: check bridge discovery/status or file selection errors first, then profile gating/template application and navigation after hydration.
 // =========================================================================
 
 const ViewStart = (() => {

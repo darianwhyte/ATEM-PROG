@@ -1,6 +1,11 @@
 // =========================================================================
-// KEYING MATH & PIXEL FILTERS (js/renderer/keyers.js)
-// Single-pass pixel alpha compositing for Luma, Linear, Chroma & Pattern keys.
+// KEYING MATH AND PIXEL COMPOSITORS (js/renderer/keyers.js)
+// Owner: raster key math. Applies Luma, Linear, Chroma, and Pattern alpha processing to source pixels for CanvasRenderer.
+// Exports/entry points: ESM `hexToRGB`, key-parameter helpers, and `applyLumaKey`/`applyLinearKey`/`applyChromaKey`/`applyPatternKey`.
+// Load: ESM by `canvas-renderer.js`; assumes readable same-origin ImageData/canvases and normalized RGBA arrays.
+// State/resources: pure pixel/color transformations over supplied image data; no global project state is mutated.
+// Flow: compositor supplies fill/key/canvas buffers and key settings -> helper produces alpha/result -> the layer is blended onto the target context.
+// Troubleshoot: inspect image-data dimensions/source pairing and key mode bounds first, then color-space/opacity math and CORS-readability.
 // =========================================================================
 
 export function hexToRGB(hex) {

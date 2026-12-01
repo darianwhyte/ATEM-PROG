@@ -1,6 +1,11 @@
 // =========================================================================
-// VIEW 4: MACROS — POOL · STEP DEBUGGER · SANDBOX MONITOR & RECALL WALL
-// (js/ui/view-macros.js)
+// MACRO POOL EDITOR, DEBUGGER, AND RECALL WALL (js/ui/view-macros.js)
+// Owner: macro management UI. Browses 100 slots, edits/reorders operations, runs sandbox/live playback, and records or creates granular snapshots.
+// Exports/entry points: global `ViewMacros` with render, refresh, slot selection, playback controls, and action-catalog UI.
+// Load: classic script after MacroEngine/Recorder/Player and editor dependencies; drag/drop and File APIs are browser-provided.
+// State/resources: edits `state.macros` via macro modules; selection, search, expanded step, and playback presentation are view-local.
+// Flow: slot/action changes update MacroEngine -> player executes against sandbox/live -> status/impact/output are rendered without changing transport outside requested mode.
+// Troubleshoot: verify selected bank/slot and profile-filtered action first, then op parameter editor values and player mode/cursor.
 // =========================================================================
 
 const ViewMacros = (() => {

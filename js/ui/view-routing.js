@@ -1,12 +1,11 @@
 // =========================================================================
-// VIEW 3: ROUTING — INPUTS · OUTPUTS (AUX) · BUS MAPPING · MULTI-VIEWS
-// (js/ui/view-routing.js)
-// Dedicated clean screens:
-//   1) Inputs & Labels
-//   2) Outputs (Aux) — quiet manual routing & labels
-//   3) Bus Mapping — ATEM Software Control 10.2 style: pick Lead M/E,
-//      add Follower Aux / M/E columns, Hide Matching (1:1) rows, Quick Recipes
-//   4) Multi-Views 1–4 — interactive click-to-assign preview
+// INPUT, OUTPUT, BUS MAP, AND MULTIVIEW VIEW (js/ui/view-routing.js)
+// Owner: routing setup UI. Edits input labels/thumbnails, Aux labels/routes, Bus Follow mappings, and up-to-four MultiViewer configurations.
+// Exports/entry points: global `ViewRouting` with tab render and UI event handlers invoked by `AppUI`.
+// Load: classic script after sources/engine/live video/templates; Bus Mapping UI is gated to profiles supporting ATEM 10.2.
+// State/resources: mutates `state.inputs`, `outputs`, `busFollowRules`, and `multiViews` through engine/setter helpers; UI stores current subtab/filter only.
+// Flow: source labels/routes and MV windows are edited -> validated engine/state updates -> canvas/bridge/persistence subscribers refresh.
+// Troubleshoot: inspect model capability and `isSourceValidForDestination` first, then selected Aux/MV/resource index and Bus Follow cycle behavior.
 // =========================================================================
 
 const ViewRouting = (() => {

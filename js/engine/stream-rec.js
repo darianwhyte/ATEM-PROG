@@ -1,6 +1,11 @@
 // =========================================================================
-// HEADLESS STREAMING & DISK RECORDING ENGINE (js/engine/stream-rec.js)
-// - Extracted from js/engine.js; instantiated by SwitcherEngine.
+// STREAMING AND DISK RECORDING ENGINE (js/engine/stream-rec.js)
+// Owner: switcher transport state. Simulates clocks and exposes the streaming/recording controls that bridge to supported ATEM hardware.
+// Exports/entry points: global `createEngineStreamRec`, instantiated and attached to `SwitcherEngine` with `notify`.
+// Load: classic script before `engine.js`; hardware behavior also depends on the bridge connection and model capability.
+// State/resources: owns no separate data store; initializes and mutates `state.streaming` and `state.recording` status/duration fields.
+// Flow: UI/action controls update transport state, engine notifications refresh drawers and outbound bridge sync, and ticks advance durations.
+// Troubleshoot: compare the profile's streaming/recording support and current transport status, then inspect timer start/stop calls and bridge replies.
 // =========================================================================
 
 function createEngineStreamRec({ notify }) {

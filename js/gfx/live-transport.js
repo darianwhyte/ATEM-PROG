@@ -1,8 +1,11 @@
 // =========================================================================
-// PATH B: LIVE 60FPS OUTPUT TRANSPORT (js/gfx/live-transport.js)
-// Broadcasts live GFX state via BroadcastChannel (local zero-latency) and
-// ATEM Bridge WebSocket (LAN, OBS Browser Source, external display / laptop).
-// Supports multiple independent Webpage Outputs (?out=program, ?out=foldback, etc.).
+// DYNAMIC GFX LIVE OUTPUT TRANSPORT (js/gfx/live-transport.js)
+// Owner: webpage-output delivery. Publishes separable GFX channel state locally and over the bridge for `gfx-output.html` browser sources.
+// Exports/entry points: ESM transport init/publish functions and helpers for output URL construction.
+// Load: ESM by GfxEngine in a browser with `BroadcastChannel`; bridge WebSocket delivery is optional/degrades without a connected `AtemBridge`.
+// State/resources: owns a BroadcastChannel and state-provider callback; serializes current output/channel live-slot state without persisting it.
+// Flow: GfxEngine publishes -> transport builds `gfxState` -> BroadcastChannel and bridge WS deliver -> output page filters by output/channel/role.
+// Troubleshoot: verify same channel name/origin and output query ID first, then bridge readiness and the serialized state provider.
 // =========================================================================
 
 const GFX_BC_NAME = "atem_prog_gfx_v1";

@@ -1,6 +1,11 @@
 // =========================================================================
-// CANVAS COMPOSITOR & RENDER COORDINATOR (js/canvas-renderer.js)
-// Core offscreen pool, source generators, USK/DSK/ME/SuperSource compositing.
+// CANVAS COMPOSITOR AND RENDER COORDINATOR (js/canvas-renderer.js)
+// Owner: preview/output rasterization. Coordinates offscreen canvases, source generators, keyers, transitions, M/E, DSK, and SuperSource compositing.
+// Exports/entry points: `CanvasRenderer` (ESM plus `window.CanvasRenderer`) with ME/SuperSource/source rendering and transition helpers.
+// Load: ESM after state/renderer dependencies; imports keyer, transition, and media-clip modules and requires Canvas 2D plus loaded image/video data.
+// State/resources: reads canonical workspace/media/input state; owns pooled scratch canvases and transient recursion/badge data only.
+// Flow: views/popouts call render methods; source recursion composes background, USKs, transition, DSKs, and FTB in hardware-like order.
+// Troubleshoot: validate the source graph/selected workspace first, then inspect generator/media readiness and the recursive compositing stack.
 // =========================================================================
 
 import { applyLumaKey, applyLinearKey, applyChromaKey, applyPatternKey } from "./renderer/keyers.js";

@@ -1,5 +1,12 @@
 // =========================================================================
-// ZERO-DEPENDENCY mDNS / BONJOUR DISCOVERY (_blackmagic._tcp.local)
+// LOCAL ATEM mDNS DISCOVERY (bridge/discovery.js)
+//
+// Owns: zero-dependency multicast DNS queries/parsing for
+// _blackmagic._tcp.local and selection of the LAN interface used for scanning.
+// PTR, SRV, TXT, A, and AAAA records become a deduplicated device list for the
+// launcher and connection drawer; discovery does not prove ATEM connectivity.
+// Debug: no devices usually means multicast/interface routing; a listed device
+// that fails connection points to subnet, firewall, IP, or ATEM UDP access.
 // =========================================================================
 
 const dgram = require("dgram");

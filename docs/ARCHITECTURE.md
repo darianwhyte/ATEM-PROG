@@ -71,10 +71,18 @@ A single mutable `state` object holds the entire virtual switcher and show confi
 - `multiViews`: 4 MultiViewer layouts (`layout`, `swapPvwPgm`, `safeArea`, `vuMeters`, `windows[16]`).
 - `macros`: 100-slot macro array (`0..99`).
 - `busFollowRules`, `customSSPresets`, `customBusPages`: Constellation 10.2 Bus Follow rules, user SuperSource layouts, and Source Bus filter pages.
-- `gfx`: Broadcast GFX Studio state (`theme`, `output` ATEM MP/Webpage settings, separable `outputs[]`, layered `channels[]` + `liveSlots{}`, `cues[]`, `customTemplates[]`, `timers{}`, `dataFeed`).
+- `gfx`: Broadcast GFX Studio state. Existing cue IDs remain the canonical persisted identity; GfxEngine overlays `designInstanceId`, ordered linked `fieldGroups[]`, staged/applied row indices, channel renderer/routing metadata, and serializable control semantics during initialization. Dynamic fields/timers are browser-only, while fully static instances retain the ATEM prerendered MP path.
 - `cueStack`: Ordered Run-of-Show cue list (`activeIndex`, `standbyIndex`, `autoAdvance`, `cues[]` with `AtemActions` lists + `cue.wait`).
 - `audio`: Fairlight/Classic mixer state (`system`, `master`, `channels{}` with `gainDb`, `balance`, `mixOption`, live VU levels, `metersActive`).
 - `streaming` & `recording`: Stream service/bitrate/status/duration and recording filename/ISO/disk/duration metadata.
+
+---
+
+## GFX Studio Boundary
+
+The GFX UI has four first-class workflows: **DESIGN** for reusable 1920×1080 visual objects, **CONFIGURE** for one instance's data, runtime fields and timer policy, **OUTPUTS** for output-owned ordered channel/layer composition and delivery metadata, and **OPERATE** for direct record staging, atomic Take/advance, compact Preview/Program status and isolated timer transport. Existing `cue.outputId` / `cue.channelId` state is normalized into each output's ordered `layers[]` without changing cue identities. Channel Take/Out/reset controls are the only GFX actions that may invoke downstream ATEM routing; configuration and composition editing never reroute live hardware.
+
+Remote, Companion and OSC integrations address stable payloads such as `{ type: "gfx.stageRow", designInstanceId, fieldGroupId, row }` and `{ type: "gfx.take", designInstanceId }`. `GfxEngine` continues to expose the legacy cue, `liveSlots`, webpage output and static MP APIs for compatibility.
 
 ---
 

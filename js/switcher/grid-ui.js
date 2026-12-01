@@ -1,7 +1,11 @@
 // =========================================================================
-// SWITCHER GRID & REGION INTERACTION CONTROLLER (js/switcher/grid-ui.js)
-// Handles pointer drag-to-move, edge/corner grid resize, active region edits,
-// per-panel layout controls, and scroll snapshot/restore across repaints.
+// SWITCHER GRID INTERACTION CONTROLLER (js/switcher/grid-ui.js)
+// Owner: customizable panel manipulation. Implements region drag/move, edge/corner resize, collision push, panel settings, and scroll snapshot/restore.
+// Exports/entry points: ESM `wireGridInteractions`, scroll capture/restore, and grid interaction helpers consumed by `ViewSwitcher`.
+// Load: ESM after layout/destination helpers; requires Pointer Events, bounding boxes, CSS grid metrics, and a rerender callback.
+// State/resources: temporarily owns drag/resize gesture state and mutates the supplied layout object; persists only through coordinator callbacks.
+// Flow: unlocked panel pointer gesture -> grid coordinates calculated -> collisions resolve -> layout updates -> Switcher rerenders and restores scroll.
+// Troubleshoot: verify unlocked mode and stored grid cell metrics first, then pointer capture, collision result, and the scroll-key used during rerender.
 // =========================================================================
 
 import {

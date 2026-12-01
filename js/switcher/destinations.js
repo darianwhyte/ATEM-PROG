@@ -1,7 +1,11 @@
 // =========================================================================
-// SWITCHER DESTINATIONS, BUS PAGES & FILTER CATALOGS (js/switcher/destinations.js)
-// Pure read/resolve helpers for M/E workspaces, Aux/USK/DSK/SS destinations,
-// Bus Filter Pages, and per-panel item visibility catalogs.
+// SWITCHER DESTINATIONS AND BUS FILTER CATALOGS (js/switcher/destinations.js)
+// Owner: Switcher target/source menus. Resolves available M/E, Aux, keyer, SuperSource destinations and shared/custom Bus Filter pages.
+// Exports/entry points: ESM lookup/render helpers for workspaces, destinations, Bus Pages, item visibility, and destination action dispatch.
+// Load: ESM after state/profile/source/action globals; capability and cascade rules come from those owners rather than this catalog.
+// State/resources: reads state and per-layout bus-filter settings; dispatches mutations through `AtemActions` without owning live domain state.
+// Flow: panel definitions request valid items/pages -> user selection resolves destination -> action is dispatched and engine notifications repaint.
+// Troubleshoot: inspect destination key/type/profile availability first, then custom Bus Page membership and source validation.
 // =========================================================================
 
 import { AtemActions } from "../core/actions.js";

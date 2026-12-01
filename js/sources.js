@@ -1,3 +1,13 @@
+// =========================================================================
+// SOURCE CATALOG AND CASCADE ROUTING RULES (js/sources.js)
+// Owner: core routing. Builds source identities and resolves valid sources for buses while preventing M/E feedback and SuperSource self-routes.
+// Exports/entry points: global `SourceTypes`, `buildSources`, `getSourcesForDestination`, `isSourceValidForDestination`, and source name/look-up helpers.
+// Load: classic script after `profiles.js` and `state.js`; consumers also rely on `state.inputs`, workspaces, and outputs.
+// State/resources: derives a runtime catalog from state and hardware profile data; does not own persisted media.
+// Flow: UI destination pickers and SwitcherEngine request filtered sources, enforcing upstream-M/E cascade rules before assignment.
+// Troubleshoot: check `buildSources` and destination validation first, then the source ID's `resourceId` and active hardware profile.
+// =========================================================================
+
 const SourceTypes = {
     EXTERNAL: "external",
     MEDIA_PLAYER: "mediaPlayer",

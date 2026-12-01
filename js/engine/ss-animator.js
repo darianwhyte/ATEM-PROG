@@ -1,7 +1,11 @@
 // =========================================================================
 // HEADLESS SUPERSOURCE MERGE ANIMATOR (js/engine/ss-animator.js)
-// - vMix Merge-Style animated transitions across SuperSource boxes
-// - Extracted from js/engine.js; instantiated by SwitcherEngine.
+// Owner: switcher engine animation. Interpolates SuperSource box layouts and emits live frames to the engine/bridge pipeline.
+// Exports/entry points: global `createEngineSSAnimator`; instantiated by `SwitcherEngine` with workspace lookup, macro logging, mapping, and notify callbacks.
+// Load: classic script before `engine.js`; requires browser animation timing only when an animation is run.
+// State/resources: reads/mutates SuperSource workspace boxes and persists animation preferences in `localStorage`.
+// Flow: `animateSuperSourceTo` commits interpolated box/art state; each frame notifies subscribers so canvas, history, and hardware sync remain coordinated.
+// Troubleshoot: inspect the source/target box arrays and reduced-motion/frame callbacks, then verify `notify` reasons are reaching the shell.
 // =========================================================================
 
 function createEngineSSAnimator({ getSSWorkspace, logMacroAction, mapSource, notify }) {

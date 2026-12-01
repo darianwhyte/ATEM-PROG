@@ -1,5 +1,11 @@
 // =========================================================================
-// GFX STUDIO RUNDOWN, TEMPLATE PICKER & BULK LIST MODAL (js/gfx/studio-rundown.js)
+// GFX RUNDOWN AND TEMPLATE PICKER (js/gfx/studio-rundown.js)
+// Owner: GFX rundown interaction. Renders cue rows, output filtering, template selection, and bulk Data List/import controls for `ViewGfx`.
+// Exports/entry points: ESM `renderRundownHtml` and `wireRundownEvents` plus focused bulk/template helpers.
+// Load: ESM after GfxEngine/templates and `AppUI`; receives selected cue/output getters and rerender callbacks from `ViewGfx`.
+// State/resources: reads/writes `state.gfx` through GfxEngine; owns no persistent selection beyond supplied view context.
+// Flow: cue/template/data-list controls -> GfxEngine CRUD/reorder/take/off operations -> coordinator rerenders the rundown and stage.
+// Troubleshoot: inspect output filter and cue ID first, then row `data-*` wiring and the GfxEngine mutation/notify call.
 // =========================================================================
 
 import { GfxEngine } from "./engine.js";

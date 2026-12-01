@@ -1,7 +1,11 @@
 // =========================================================================
-// ATEM-PROG v3 — APPLICATION SHELL & ROUTER (js/ui/app-shell.js)
-// Lean JS-first shell managing top navigation, view routing, keyboard
-// shortcuts, live canvas ticking, toasts, and unified engine sync.
+// APPLICATION SHELL, ROUTER, AND LIVE REFRESH (js/ui/app-shell.js)
+// Owner: Studio UI shell. Manages boot/hydration, navigation, keyboard shortcuts, theme/Pro mode, toasts, focus-safe rendering, and full/live-tick refresh routing.
+// Exports/entry points: global `AppUI` (`boot`, `showView`, `refresh`, `renderActiveView`, escaping/toast helpers).
+// Load: classic script last in main page after engines/views/bridge; expects document landmarks, ordered globals, localStorage, and requestAnimationFrame.
+// State/resources: persists shell preferences locally; reads canonical state and coordinates view scroll/focus; no domain data of its own.
+// Flow: boot hydrates config/assets -> initializes engines/storage/bridge -> subscribes refresh -> route view; high-frequency reasons patch canvases/meters instead of rebuilding DOM.
+// Troubleshoot: inspect boot script order and `refresh(reason)` routing first, then focus deferral/scroll snapshots and the active view's render method.
 // =========================================================================
 
 const AppUI = (() => {

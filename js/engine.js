@@ -1,7 +1,11 @@
 // =========================================================================
 // HEADLESS ATEM SWITCHER ENGINE (js/engine.js)
-// Zero DOM dependencies. All switcher state mutations, macro logging,
-// transitions, and subscriber notifications flow through SwitcherEngine.
+// Owner: live switcher domain. Provides the central validated mutation and subscription surface for M/Es, keyers, SuperSources, Auxes, Bus Follow, and Media Players.
+// Exports/entry points: global `SwitcherEngine` with setters, Cut/Auto/T-bar/FTB transport, subscriptions, and delegated SS/stream-record APIs.
+// Load: classic script after profiles/state/sources/layout and helper engines; intentionally has zero DOM dependency.
+// State/resources: directly mutates canonical `state`, logs macroable operations, and emits reason-coded notifications to UI, history, storage, and bridge.
+// Flow: UI or `AtemActions` calls engine methods; state changes notify subscribers; rendering, persistence, and hardware outbound sync react independently.
+// Troubleshoot: begin at the requested setter and its notification reason, then inspect profile/source validation and any macro/Bus Follow side effects.
 // =========================================================================
 
 let isProgrammaticUiUpdate = false;

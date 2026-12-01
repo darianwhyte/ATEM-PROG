@@ -1,9 +1,11 @@
 // =========================================================================
-// DUAL-MODE MACRO PLAYER & STEP DEBUGGER (js/playback-macro.js)
-// - mode: "sandbox" -> safe isolated preview in Macro Editor (supports
-//   1x / 0.5x / Instant speed, Step Next, and Run-to-Step debugging)
-// - mode: "live"    -> executes directly onto live switcher state for
-//   Live Operate Macro Recall Pads & hotkeys, with 1 clean Undo checkpoint
+// SANDBOX AND LIVE MACRO PLAYER (js/playback-macro.js)
+// Owner: macro playback. Steps through macro operations either against an isolated cloned state or live canonical engines with speed controls.
+// Exports/entry points: global `MacroPlayer` for sandbox/live play, pause/stop, next/step, run-to-step, and status.
+// Load: classic script after MacroEngine/history/state; live mode also requires available domain engines and optional bridge sync.
+// State/resources: owns playback timers/cursor/abort state; sandbox uses a detached state clone, live playback changes canonical state.
+// Flow: selected slot -> validate ops -> await sleep/frame delays -> `MacroEngine` execution -> refresh sandbox or live UI.
+// Troubleshoot: inspect play mode, current op index, and cancellation token first, then the failing op's executor and sleep/frame conversion.
 // =========================================================================
 
 const MacroPlayer = (() => {

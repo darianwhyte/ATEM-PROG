@@ -1,8 +1,14 @@
 // =========================================================================
-// ATEM 10.2 BUS MAPPING RAW UDP PACKET PARSER (bridge/bus-mapping.js)
-// Parses undocumented ATEM UDP 9910 init/update commands:
-//   - meSE / meSS : M/E -> M/E follow enable & source substitution table
-//   - auSE / auSS : M/E -> Aux follow enable & source substitution table
+// ATEM 10.2 BUS MAPPING DECODER (bridge/bus-mapping.js)
+//
+// Owns: undocumented raw packet state absent from the public SDK: meSE/meSS
+// for M/E followers and auSE/auSS for Aux followers.
+// Input: command name plus payload after the ATEM packet header. Output:
+// serializable lead-M/E, target, enabled, and source-substitution rules used by
+// snapshots and the Routing page. Disabled/empty slots are intentionally
+// filtered from serialize().
+// Debug: compare captured bytes with ingestPacket(), then verify snapshot
+// output and the browser's applyHardwareSnapshot() Bus Mapping section.
 // =========================================================================
 
 function createBusMappingStore() {

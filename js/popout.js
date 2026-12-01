@@ -1,7 +1,11 @@
 // =========================================================================
-// MULTI-VIEW & SINGLE-BUS POPOUT MONITOR MANAGER (js/popout.js)
-// Supports Multi-View 1-4, all 6 ATEM layouts, Swap PVW/PGM, Safe Area,
-// and live two-way sync with SwitcherEngine & I/O Setup.
+// MULTIVIEW AND SINGLE-BUS POPOUT MANAGER (js/popout.js)
+// Owner: detachable monitoring. Opens synchronized MultiView or source-bus windows and renders live preview/program tiles outside the Studio shell.
+// Exports/entry points: global `PopoutManager` for open/close, redraw, MultiView, and bus-window lifecycle calls.
+// Load: classic script after state/engine/CanvasRenderer; depends on popup permission, same-origin DOM, and periodic engine refreshes.
+// State/resources: owns `window` handles and popout canvases; reads MultiView, output, workspace, transition, and live-media state.
+// Flow: shell/view requests a popout, manager builds its document and paints from canonical state/renderer notifications until closed.
+// Troubleshoot: check popup blocking and the window's retained canvas references first, then MultiView layout/source assignments and render ticks.
 // =========================================================================
 
 const PopoutManager = (() => {

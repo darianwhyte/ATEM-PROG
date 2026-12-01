@@ -1,7 +1,11 @@
 // =========================================================================
 // SWITCHER MODULAR PANEL RENDERERS (js/switcher/panels.js)
-// Pure HTML template renderers for every Switcher Console block & Region.
-// Holds zero mutable state; consumes explicit render context (`ctx`).
+// Owner: Switcher panel markup. Produces pure HTML for regions, buses, monitors, transitions, destinations, SuperSource, macros, Auxes, and sources.
+// Exports/entry points: ESM `renderRegionHtml`/`renderBlockHtml` and focused panel HTML builders receiving an explicit context.
+// Load: ESM after layout/destination catalogs and global rendering/state helpers; renderer should remain side-effect free.
+// State/resources: reads state/profile/layout and render context; holds no mutable domain or long-lived DOM state.
+// Flow: `ViewSwitcher` assembles region descriptors -> this module emits escaped markup -> grid/event modules wire behavior.
+// Troubleshoot: inspect missing/filtered panel context and block key first, then source/profile availability and escaped attribute values.
 // =========================================================================
 
 import {

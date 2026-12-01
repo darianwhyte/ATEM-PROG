@@ -1,9 +1,11 @@
 // =========================================================================
-// VIEW 5: MEDIA — STILLS, VIDEO CLIPS, MEDIA PLAYERS & COLOR GENERATORS
-// (js/ui/view-media.js)
-// Enforces ATEM hardware Media Pool limits for both Stills & Video Clips
-// (models with mediaPoolClips === 0 such as ATEM Mini / SDI are stills-only).
-// Clips default to cued/paused at 0:00 and auto-start when pushed Live.
+// MEDIA POOL, CLIPS, AND COLOR GENERATOR VIEW (js/ui/view-media.js)
+// Owner: media management UI. Uploads/deletes/labels stills and clips, assigns Media Player slots, and configures color generators within profile limits.
+// Exports/entry points: global `ViewMedia` with render, selection, upload, assignment, and live clip control handling.
+// Load: classic script after storage/profile/state/renderer; depends on File, image/video decoding, object URLs, and IndexedDB persistence.
+// State/resources: mutates `state.media`, `state.mediaPlayers`, and color-generator data; uploaded binary assets are persisted by `StateStorage`.
+// Flow: file decode -> profile-limit check -> state/IndexedDB registration -> renderer and bridge see the asset -> MP assignment controls clip transport.
+// Troubleshoot: check model clip/still limits and decode errors first, then asset ID/object URL persistence and selected Media Player channel.
 // =========================================================================
 
 const ViewMedia = (() => {

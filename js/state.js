@@ -1,3 +1,13 @@
+// =========================================================================
+// GLOBAL STUDIO STATE MODEL (js/state.js)
+// Owner: core state. Builds the single mutable `state` tree and the nested M/E, DSK, MultiView, GFX, Cue Stack, audio, and transport records.
+// Exports/entry points: global constructors such as `createMultiViewData`, `createMEData`, `createDSK`, and `isWorkspaceAvailable`, plus `state`.
+// Load: classic script after `profiles.js`; later engines and classic views expect these globals to exist.
+// State/resources: owns all persisted show configuration and volatile runtime fields; `state.media` references local object URLs/asset metadata.
+// Flow: domain engines and import/persistence code mutate this object; UI renderers and bridge summaries read it; undo captures compact snapshots.
+// Troubleshoot: inspect the relevant constructor/default, then compare `state.deviceProfile` capability gates and the persisted object shape.
+// =========================================================================
+
 function createMultiViewData(index = 0) {
     const meNum = Math.min(4, index + 1);
     const startIn = index * 8;
@@ -150,9 +160,9 @@ function createDefaultGfxState() {
             }
         ],
         channels: [
-            { id: "main",   name: "Main / L3",    onAirCueId: null, previewCueId: null, state: "off", revision: 0 },
-            { id: "bug",    name: "Corner Bug",   onAirCueId: null, previewCueId: null, state: "off", revision: 0 },
-            { id: "ticker", name: "Ticker / Bar", onAirCueId: null, previewCueId: null, state: "off", revision: 0 }
+            { id: "main",   name: "Main / L3",    onAirCueId: null, previewCueId: null, state: "off", revision: 0, renderer: "webpage", composition: "", layout: "overlay", downstreamUse: "", fillInput: "", keyInput: "", autoKeyTarget: "none" },
+            { id: "bug",    name: "Corner Bug",   onAirCueId: null, previewCueId: null, state: "off", revision: 0, renderer: "webpage", composition: "", layout: "overlay", downstreamUse: "", fillInput: "", keyInput: "", autoKeyTarget: "none" },
+            { id: "ticker", name: "Ticker / Bar", onAirCueId: null, previewCueId: null, state: "off", revision: 0, renderer: "webpage", composition: "", layout: "overlay", downstreamUse: "", fillInput: "", keyInput: "", autoKeyTarget: "none" }
         ],
         liveSlots: {},                 // { "<outputId>:<channelId>": { outputId, channelId, onAirCueId, previewCueId, state, revision } }
         cues: [

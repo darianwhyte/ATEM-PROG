@@ -1,7 +1,11 @@
 // =========================================================================
-// VIEW 1: MODULAR 24-COL SWITCHER CONSOLE COORDINATOR (js/ui/view-switcher.js)
-// Coordinates modular Switcher layout, panels, destinations, grid UI, and
-// routes operational actions through the unified AtemActions API.
+// MODULAR SWITCHER CONSOLE COORDINATOR (js/ui/view-switcher.js)
+// Owner: live Switcher workspace. Coordinates per-M/E/custom layouts and delegates panel HTML, destination catalogs, and grid interactions to modular helpers.
+// Exports/entry points: `ViewSwitcher` (ESM/global) with render/live-tick/event and shortcut-page coordination.
+// Load: ESM after `AtemActions`, switcher helpers, state/renderer/engine; consumes HTML shell landmarks and saved layout data.
+// State/resources: reads engine state; mutates only UI selection/layout preferences and per-panel scroll, delegating live control through `AtemActions`/engine.
+// Flow: layout modules resolve regions -> panels render controls -> events dispatch actions -> engine notifications drive full refresh or live canvas patches.
+// Troubleshoot: inspect layout block keys/preset migration and active target filters first, then action dispatch and panel event reason.
 // =========================================================================
 
 import { AtemActions } from "../core/actions.js";

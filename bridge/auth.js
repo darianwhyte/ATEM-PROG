@@ -1,7 +1,13 @@
 // =========================================================================
-// BRIDGE ACCESS CONTROL & OPTIONAL LAN AUTHENTICATION (bridge/auth.js)
-// Zero-dependency helpers for localhost/LAN IP checks, constant-time bearer
-// / HttpOnly cookie token verification, and LAN auth configuration.
+// BRIDGE ACCESS CONTROL (bridge/auth.js)
+//
+// Owns: local/private-network detection, token generation and validation,
+// bearer/cookie extraction, HttpOnly sessions, and persisted LAN auth config.
+// Inputs are socket addresses and request headers; outputs are authorization
+// decisions and configuration without requiring a web framework.
+// Privileged routes still perform their final role/origin checks in server.js.
+// Debug: access failures start here, then move to Origin and WS/HTTP gating.
+// Never log or commit generated tokens.
 // =========================================================================
 
 const crypto = require("crypto");

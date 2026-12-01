@@ -236,7 +236,13 @@
             if (hasOutputs && outFilter !== "program" && !validOutputIds.has(outFilter)) {
                 return slots;
             }
-            (gfx.channels || []).forEach(ch => {
+            const outputMeta = (gfx.outputs || []).find(o => o.id === outFilter);
+            const layerOrder = new Map((outputMeta?.layers || []).map(layer => [layer.channelId, layer]));
+            const channels = [...(gfx.channels || [])].sort((a, b) =>
+                (layerOrder.get(a.id)?.order ?? 999) - (layerOrder.get(b.id)?.order ?? 999)
+            );
+            channels.forEach(ch => {
+                if (layerOrder.size && layerOrder.get(ch.id)?.visible === false) return;
                 const key = `${outFilter}:${ch.id}`;
                 const s = liveMap[key];
                 if (s) slots.push(s);

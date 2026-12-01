@@ -1,9 +1,11 @@
 // =========================================================================
-// SHOW TEMPLATES, BUS FOLLOW RECIPES & VISUAL SUPERSOURCE PRESETS
-// (js/templates.js)
-// Zero-dependency show presets, real-world broadcast Bus Follow recipes
-// (VC Video Mix-Minus, Stage Foldback/DSM, IMAG Clean), and visual +
-// user-savable SuperSource layout templates.
+// SHOW, BUS FOLLOW, AND SUPERSOURCE TEMPLATES (js/templates.js)
+// Owner: reusable show setup. Supplies broadcast show templates, Bus Follow recipes, and built-in/user SuperSource presets.
+// Exports/entry points: global `ShowTemplates` for applying/saving show, Bus Follow, and SuperSource configurations.
+// Load: classic script after state/source/profile helpers; applies capability clamping before touching hardware-dependent resources.
+// State/resources: reads profiles/sources and mutates labels, outputs, workspaces, bus rules, and custom preset state.
+// Flow: Start Wizard or preset panels select a recipe; the template patches state and commits through persistence/engine refresh paths.
+// Troubleshoot: verify profile gating and expected resource counts first, then the recipe's destination/source IDs and resulting state fields.
 // =========================================================================
 
 const ShowTemplates = (() => {

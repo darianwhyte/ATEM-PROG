@@ -1,3 +1,13 @@
+// =========================================================================
+// LIVE MACRO RECORDER AND GRANULAR SNAPSHOT GENERATOR (js/record-macro.js)
+// Owner: macro capture. Records engine actions, supports append splicing, and emits selectable lean snapshots of live or preview show state.
+// Exports/entry points: global `MacroRecorder` for record start/stop/append, notification capture, and snapshot modal data.
+// Load: classic script after `MacroEngine` and `SwitcherEngine`; recording depends on engine reason codes and serializable action details.
+// State/resources: owns transient recording buffers/timestamps and writes completed ops/names into `state.macros`.
+// Flow: UI starts a recording or snapshot; engine notifications become ATEM-style ops; completed steps are committed to the selected macro slot.
+// Troubleshoot: verify recording state and ignored/repeated action filters first, then macro action shape or the granular selection/lean-mode rules.
+// =========================================================================
+
 const MacroRecorder = (() => {
     let isRecording = false;
     let isAppendMode = false;

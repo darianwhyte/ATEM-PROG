@@ -1,8 +1,12 @@
 // =========================================================================
-// TWO-WAY FEEDBACK ENGINE & OSC 1.0 BINARY ENCODER (bridge/feedback.js)
-// - Pure zero-dependency OSC 1.0 packet encoder (inverse of parseOscPacket)
-// - Flat Companion-friendly feedback variable flattener
-// - Canonical OSC feedback map & incremental diffing helper
+// OUTBOUND FEEDBACK ADAPTER (bridge/feedback.js)
+//
+// Owns: flattening published Studio state for Companion, building the canonical
+// OSC feedback map, calculating incremental additions/removals, and encoding
+// OSC 1.0 binary packets. Companion, OSC, and SSE therefore share stable keys
+// rather than deriving independent interpretations of application state.
+// Debug: verify buildStudioSummary() first, then the feedback map, diff output,
+// and finally UDP wire encoding. This module does not own network listeners.
 // =========================================================================
 
 function safeKey(raw) {

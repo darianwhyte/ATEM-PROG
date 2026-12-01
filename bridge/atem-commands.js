@@ -1,7 +1,13 @@
 // =========================================================================
-// ATEM HARDWARE WEBSOCKET COMMAND EXECUTOR (bridge/atem-commands.js)
-// - Translates bridge WS commands into atem-connection SDK calls
-// - Handles coalesced SuperSource batches, selective pushConfig, macros & media
+// ATEM COMMAND TRANSLATOR (bridge/atem-commands.js)
+//
+// Owns: WS `cmd` -> atem-connection mappings for switcher, keyers, transitions,
+// SuperSource, media, Multi-View, audio, stream/record, and macro operations.
+// Inputs: a client WebSocket, a message, and connected ATEM/server context.
+// Outputs: awaited SDK calls plus explicit WS results or errors. SuperSource
+// batches are coalesced, while clip uploads are staged across multiple sends.
+// Debug: match the browser cmd in sync-out.js, locate its case here, then
+// inspect scaling/enums and the final SDK method before investigating UI state.
 // =========================================================================
 
 const { Enums, Commands } = require("atem-connection");

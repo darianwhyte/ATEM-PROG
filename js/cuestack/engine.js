@@ -1,7 +1,11 @@
 // =========================================================================
 // RUN-OF-SHOW CUE STACK ENGINE (js/cuestack/engine.js)
-// Ordered show rundown firing combined Switcher, SuperSource, Macro, Wait,
-// Stream/Record & Broadcast GFX actions with GO / Prev / Next transport.
+// Owner: Cue Stack domain. Maintains the ordered show rundown and fires validated multi-action cues with waits, standby transport, and look capture.
+// Exports/entry points: `CueStackEngine` (ESM/global) with CRUD, go/next/prev/fire/standby/reset, JSON transfer, and subscriptions.
+// Load: ESM after `AtemActions`; browser timers support asynchronous `cue.wait` cancellation and UI playback state.
+// State/resources: initializes/mutates `state.cueStack`; owns listeners, fire-abort generation, and transient wait timing only.
+// Flow: UI/action selects a cue -> steps dispatch sequentially through AtemActions -> wait/cancel token advances state -> subscribers render/persist/feedback.
+// Troubleshoot: inspect active/standby indices and abort token first, then cue action validation and wait units/auto-advance handling.
 // =========================================================================
 
 import { AtemActions } from "../core/actions.js";

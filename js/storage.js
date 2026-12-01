@@ -1,8 +1,11 @@
 // =========================================================================
-// LIGHTWEIGHT LOCAL PERSISTENCE ENGINE (js/storage.js)
-// - Config state (~10-30 KB JSON) -> debounced localStorage writes
-// - Binary media stills & thumbnails -> on-demand IndexedDB writes ONLY
-//   when uploaded/deleted/cleared (zero network bandwidth, zero base64 bloat)
+// LOCAL PERSISTENCE AND PORTABLE SHOW FILES (js/storage.js)
+// Owner: persistence. Autosaves compact configuration, stores binary assets, and imports/exports portable `.atemprog.json` projects with rollback.
+// Exports/entry points: global `StateStorage` for sync/async restore, asset CRUD, configuration save, and project file import/export.
+// Load: classic script after state/history/templates; browser `localStorage`, IndexedDB, Blob, URL, and File APIs may be required by the invoked path.
+// State/resources: writes `atem_prog_state_v1` to localStorage and up to 150 MB of stills/clips/thumbnails in `atem_prog_assets_v1`; reconciles object URLs into state.
+// Flow: debounced engine/domain updates persist config, asset uploads persist binary records, and portable import validates before replacing live state.
+// Troubleshoot: check storage key/database availability and quota errors first, then asset ID/object-URL hydration and import rollback logs.
 // =========================================================================
 
 const StateStorage = (() => {

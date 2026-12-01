@@ -1,7 +1,14 @@
 // =========================================================================
-// ATEM BRIDGE REMOTE SUMMARY & ACTION DISPATCHER (js/bridge/remote-summary.js)
-// - Builds lightweight Touch Remote / Companion / OSC state snapshot
-// - Routes incoming remoteAction & oscAction messages through AtemActions
+// REMOTE STATE + ACTION ADAPTER (js/bridge/remote-summary.js)
+//
+// Owns: the compact Studio summary sent to touch remotes, Companion, OSC, and
+// other passive clients, plus translation of remote actions into AtemActions.
+// It deliberately exposes a small stable shape instead of serializing all
+// application state, media blobs, history, or editing-only metadata.
+// Inputs: canonical global state, profile/source helpers, and validated remote
+// messages. Outputs: UI-ready summaries and action dispatch results.
+// Debug: remote display problems start in buildStudioSummary(); control
+// problems continue through handleIncomingRemoteAction()/AtemActions dispatch.
 // =========================================================================
 
 import { AtemActions } from "../core/actions.js";
@@ -145,7 +152,34 @@ export function buildStudioSummary() {
     const gfxEng = typeof globalThis !== "undefined" ? globalThis.GfxEngine : null;
     const gfx = gfxState ? {
         mode: gfxState.output?.mode || "webpage",
-        outputs: (gfxState.outputs || []).map(o => ({ id: o.id, name: o.name })),
+        outputs: (gfxState.outputs || []).map(o => ({
+            id: o.id,
+            name: o.name,
+            renderer: o.renderer || gfxState.output?.mode || "webpage",
+            bgMode: o.bgMode || "transparent",
+            layers: (o.layers || []).map(layer => ({
+                id: layer.id,
+                channelId: layer.channelId,
+                designInstanceId: layer.designInstanceId,
+                visible: layer.visible !== false,
+                order: Number(layer.order) || 0,
+                renderer: layer.renderer || o.renderer || "webpage"
+            }))
+        })),
+        channels: (gfxState.channels || []).map(ch => ({
+            id: ch.id,
+            name: ch.name,
+            renderer: ch.renderer || gfxState.output?.mode || "webpage",
+            composition: ch.composition || "",
+            layout: ch.layout || "overlay",
+            downstreamUse: ch.downstreamUse || "",
+            transport: {
+                onAirDesignInstanceId: ch.onAirCueId,
+                previewDesignInstanceId: ch.previewCueId,
+                state: ch.state || "off",
+                revision: Number(ch.revision) || 0
+            }
+        })),
         cues: (gfxState.cues || []).map(c => {
             const outId = c.outputId || "program";
             const chId = c.channelId || "main";
@@ -155,8 +189,10 @@ export function buildStudioSummary() {
             const summary = resolved.title || resolved.author || resolved.heading || resolved.label || resolved.teamA || resolved.text || c.templateId || "";
             const itemCount = Array.isArray(c.items) ? c.items.length : 0;
             const rawTimer = gfxState.timers?.[c.id] || null;
+            const capabilities = gfxEng?.getCueCapabilities?.(c) || { dynamic: false, browserOnly: false, prerenderedMp: true, reasons: [] };
             return {
                 id: c.id,
+                designInstanceId: c.designInstanceId || c.id,
                 name: c.name,
                 outputId: outId,
                 outputName: outObj?.name || outId,
@@ -166,6 +202,30 @@ export function buildStudioSummary() {
                 itemCount,
                 activeItemIndex: Number(c.activeItemIndex) || 0,
                 hasTimer: !!rawTimer,
+                capabilities,
+                controls: {
+                    take: gfxEng?.buildControlPayload?.("take", c) || { type: "gfx.take", designInstanceId: c.designInstanceId || c.id },
+                    out: { type: "gfx.channelTransport", operation: "out", outputId: outId, channelId: chId },
+                    reset: { type: "gfx.channelTransport", operation: "reset", outputId: outId, channelId: chId, designInstanceId: c.designInstanceId || c.id }
+                },
+                fieldGroups: (c.fieldGroups || []).map(group => ({
+                    id: group.id,
+                    name: group.name,
+                    fieldKeys: (group.fields || []).map(f => f.key),
+                    stagedRow: Number(group.stagedRowIndex) || 0,
+                    appliedRow: Number(group.appliedRowIndex) || 0,
+                    rows: (group.rows || []).map((row, rowIndex) => ({
+                        row: rowIndex,
+                        values: { ...row },
+                        valid: gfxEng?.getGroupRowStatus?.(c, group.id, rowIndex)?.valid !== false,
+                        control: gfxEng?.buildControlPayload?.("stageRow", c, { fieldGroupId: group.id, row: rowIndex }) || {
+                            type: "gfx.stageRow",
+                            designInstanceId: c.designInstanceId || c.id,
+                            fieldGroupId: group.id,
+                            row: rowIndex
+                        }
+                    }))
+                })),
                 timer: rawTimer ? {
                     mode: rawTimer.mode || "countdown",
                     display: resolved._timerDisplay || "05:00",
@@ -177,7 +237,8 @@ export function buildStudioSummary() {
                     messageFlash: !!rawTimer.messageFlash
                 } : null
             };
-        })
+        }),
+        designInstances: (gfxState.cues || []).map(c => c.designInstanceId || c.id)
     } : null;
 
     const csState = state.cueStack && typeof state.cueStack === "object" ? state.cueStack : null;

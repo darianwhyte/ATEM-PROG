@@ -1,4 +1,12 @@
-//Profiles for ATEM models
+// =========================================================================
+// ATEM HARDWARE PROFILE CATALOG (js/profiles.js)
+// Owner: core configuration. Defines Blackmagic ATEM capabilities and profile lookup/gating helpers used by state, routing, media, and UI.
+// Exports/entry points: global `profiles` plus capability helpers such as `getUpstreamKeyersPerME`, `supportsBusMapping`, and `getMediaPoolLimits`.
+// Load: classic global script before `state.js`; standalone profile data with no DOM dependency.
+// State/resources: read-only model specifications for inputs, M/Es, USKs, DSKs, Media Pool, outputs, and streaming/recording limits.
+// Flow: selected `state.deviceProfile` is resolved here before state factories and profile-aware views clamp features.
+// Troubleshoot: first check the selected profile key/spec, then the capability helper and its call site.
+// =========================================================================
 
 const profiles = {
 

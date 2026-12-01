@@ -1,10 +1,11 @@
 // =========================================================================
 // ATEM ETHERNET BRIDGE CLIENT (js/atem-bridge.js)
-// WebSocket coordinator talking to bridge/server.js (default ws://127.0.0.1:8993).
-// - Outbound sync (js/bridge/sync-out.js) with leading+trailing throttle pacer
-// - Inbound hardware state & macro pull (js/bridge/sync-in.js) with 300ms echo guard
-// - Companion / OSC / Remote command dispatch via AtemActions + reqId ack reply
-// - Outbound OSC feedback target management & 15Hz hardware audio meter routing
+// Owner: browser bridge orchestration. Manages the Studio WebSocket, inbound/outbound sync modules, action acknowledgements, OSC targets, and audio-meter transport.
+// Exports/entry points: `AtemBridge` (ESM/global) for init/status/connect/pull/push/media/audio/feedback operations and test transport hooks.
+// Load: ESM after engine/actions and served over HTTP(S); imports `js/bridge/*`; expects the Node bridge at the current host or configured address.
+// State/resources: owns connection/queue/guard state and mutates canonical state only through sync helpers; holds WebSocket and outbound-pacing maps.
+// Flow: Studio events are normalized/throttled outbound; bridge snapshots/actions return inbound; echo guards prevent delayed hardware feedback from snapping controls.
+// Troubleshoot: inspect `getStatus`, WebSocket URL/ready state, and guard/pacer timestamps first; then trace the corresponding sync-in/sync-out message type.
 // =========================================================================
 
 import {

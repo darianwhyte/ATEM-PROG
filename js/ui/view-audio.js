@@ -1,6 +1,11 @@
 // =========================================================================
-// BASIC AUDIO MIXER STUDIO VIEW (js/ui/view-audio.js)
-// Clean broadcast strip mixer for Fairlight & Classic ATEM audio hardware.
+// FAIRLIGHT/CLASSIC AUDIO MIXER VIEW (js/ui/view-audio.js)
+// Owner: audio controls. Renders channel strips, master controls, hardware meter mode, gain/balance/mix option controls, and peak reset.
+// Exports/entry points: `ViewAudio` (ESM/global) with render and high-frequency meter/gain update methods.
+// Load: ESM after AudioMixerEngine and global shell/state; DOM slider events are delegated and live bridge meter messages may be absent.
+// State/resources: reads/mutates `state.audio` through the audio engine; view retains filtering/tab state and DOM element references.
+// Flow: control event -> AudioMixerEngine -> notify/bridge -> shell full or live render; 15 Hz level frames patch VU CSS directly.
+// Troubleshoot: verify Fairlight vs Classic mapping and channel key first, then meter mode/element IDs and the engine notification reason.
 // =========================================================================
 
 import { AudioMixerEngine, formatDb, dbToMeterPct } from "../audio/engine.js";

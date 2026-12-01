@@ -1,6 +1,11 @@
 // =========================================================================
-// RUN-OF-SHOW CUE STACK STUDIO VIEW (js/ui/view-cuestack.js)
-// Ordered show rundown editor & live GO / Prev / Next show caller.
+// RUN-OF-SHOW CUE STACK VIEW (js/ui/view-cuestack.js)
+// Owner: show-calling UI. Edits ordered multi-action cues and exposes standby, GO, previous/next, reset, auto-advance, and JSON transfer controls.
+// Exports/entry points: `ViewCueStack` (ESM/global) for render, live status, and event wiring.
+// Load: ESM after `CueStackEngine` and `AtemActions`; expects the shell container and import/export File/Blob capabilities.
+// State/resources: reads/mutates `state.cueStack` through the engine; selected cue and transient editor fields remain view-local.
+// Flow: cue edits persist through CueStackEngine -> GO/standby selects a cue -> `AtemActions` executes its ordered steps and waits.
+// Troubleshoot: check cue/step IDs and active/standby indices first, then action validation and the fire-abort token/auto-advance path.
 // =========================================================================
 
 import { CueStackEngine, CUE_COLORS, formatCueDuration, parseCueDuration, summarizeAction } from "../cuestack/engine.js";

@@ -1,5 +1,11 @@
 // =========================================================================
-// CAPTURE DRAWER — USB LIVE VIDEO SLICER & ETHERNET STILLS (js/overlays/capture-drawer.js)
+// LOCAL CAPTURE AND ETHERNET STILL DRAWER (js/overlays/capture-drawer.js)
+// Owner: capture controls. Enumerates USB/live-video feeds, routes/slices sources, captures thumbnails, and exposes hardware-still capture actions.
+// Exports/entry points: ESM `renderCaptureDrawer` invoked by `AppOverlays`.
+// Load: ESM after LiveVideoManager/AtemBridge and `AppUI`; browser media permissions and capture hardware availability are external.
+// State/resources: reads manager/bridge status and `state.inputs`; starts/stops managed streams and writes thumbnails/assignments through managers/state.
+// Flow: enumerate/select device -> start feed or slice -> assign targets -> optional snap/bridge still -> UI toast/status refresh.
+// Troubleshoot: verify permission/device IDs and track state first, then target input mapping or bridge capture response.
 // =========================================================================
 
 export function renderCaptureDrawer(ctx) {

@@ -1466,6 +1466,7 @@ const AtemUiTestSuite = (() => {
                         // Mount GFX Studio UI & verify + Add Cue overlay modal opens & creates cue
                         const stage = getStage();
                         ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-workflow="design"]')?.click();
                         assert(!!stage.querySelector(".gfx-view"), "Mounted GFX Studio view");
                         assert(!!stage.querySelector("#gfxStudioStageRoot [data-gfx-cue]"), "Live 16:9 GFX preview rendered active cue");
 
@@ -1476,13 +1477,11 @@ const AtemUiTestSuite = (() => {
                         assert(!document.getElementById("gfxModalHost"), "Picking template closed modal cleanly");
                         assert(GfxEngine.ensureGfxState().cues.some(c => c.templateId === "qa-card"), "Added Q&A card cue from modal");
 
-                        // Output tab mode switcher (ATEM MP vs Webpage Dynamic)
-                        stage.querySelector('[data-gfx-itab="output"]')?.click();
-                        assert(!!stage.querySelector("#btnGfxAddOutput"), "Webpage mode shows + New Output & output cards");
-                        stage.querySelector('[data-gfx-mode="atemMp"]')?.click();
-                        assert(!!stage.querySelector("#selGfxSwapStrategy"), "ATEM MP mode shows MP checkboxes & Swap Strategy");
-                        assert(!!stage.querySelector(".ro-num-input"), "GFX Fade slider upgraded to typeable numeric readout");
-                        stage.querySelector('[data-gfx-mode="webpage"]')?.click();
+                        // Independent OUTPUTS workspace owns delivery.
+                        stage.querySelector('[data-gfx-workflow="outputs"]')?.click();
+                        assert(!!stage.querySelector("#btnGfxCreateOutput"), "OUTPUTS shows + Output");
+                        assert(!stage.querySelector("[data-gfx-mode]"), "Global ATEM MP/Webpage toggle is absent");
+                        assert(!!stage.querySelector("[data-gfx-layer-renderer]"), "OUTPUTS composes per-layer renderer");
                         document.getElementById("gfxModalHost")?.remove();
 
                         // Compose typeable slider readouts & arrow-key layer nudge
@@ -1509,6 +1508,7 @@ const AtemUiTestSuite = (() => {
                     fn: async () => {
                         const stage = getStage();
                         ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-workflow="design"]')?.click();
 
                         // 1. Position Presets, Freeform Mode & Smart Scaling + arrow nudge
                         const cues = GfxEngine.ensureGfxState().cues;
@@ -1518,21 +1518,19 @@ const AtemUiTestSuite = (() => {
                         GfxEngine.previewCue(firstCueId);
                         GfxEngine.resetCueTransform(firstCueId);
                         ViewGfx.render(stage);
-                        assert(stage.querySelector('[data-gfx-stage-view="selected"]')?.classList.contains("active"), "Selected Design is the default GFX stage mode");
-                        assert(stage.querySelector("#btnGfxTakeSelected")?.textContent.includes(GfxEngine.getOutput(cues[0].outputId)?.name || "Program"), "GFX Take names the selected cue destination");
-                        stage.querySelector('[data-gfx-stage-view="output"]')?.click();
-                        assert(stage.querySelector('[data-gfx-stage-view="output"]')?.classList.contains("active"), "Composited Output mode is explicit");
-                        stage.querySelector('[data-gfx-stage-view="selected"]')?.click();
-                        stage.querySelector('[data-gfx-itab="cue"]')?.click();
+                        assert(!!stage.querySelector("[data-gfx-task='design'] #gfxStudioStageRoot"), "Selected design canvas dominates DESIGN");
+                        assert(!stage.querySelector("[data-gfx-itab]") && !stage.querySelector("#btnGfxOutAll") && !stage.querySelector("[data-gfx-mode]"), "DESIGN omits old inspect/delivery/transport controls");
 
                         // Preset mode by default: X/Y sliders hidden, Scale bounded 0.5..1.5, drag surface locked
                         assert(!stage.querySelector("#rngGfxPosX") && !stage.querySelector("#rngGfxPosY"), "Preset mode hides Freeform X/Y sliders");
                         const presetScale = stage.querySelector("#rngGfxScale");
                         assert(!!presetScale && presetScale.min === "0.5" && presetScale.max === "1.5", "Preset mode bounds scale slider to 50–150%");
-                        assert(stage.querySelector("#gfxStageDragSurface")?.classList.contains("locked"), "Stage drag overlay is locked in Preset mode");
+                        assert(!stage.querySelector("#gfxStageDragSurface")?.classList.contains("locked"), "Design canvas supports direct manipulation by default");
 
                         // Picking a position preset updates .gfx-pos-* class & clamps scale
-                        stage.querySelector('[data-gfx-pospreset="top-right"]')?.click();
+                        const presetSelect = stage.querySelector("#selGfxPosMode");
+                        presetSelect.value = "top-right";
+                        presetSelect.dispatchEvent(new Event("change", { bubbles: true }));
                         let updatedCue = GfxEngine.getCue(firstCueId);
                         assertEqual(updatedCue.transform.mode, "preset", "Preset pad keeps preset mode");
                         assertEqual(updatedCue.transform.preset, "top-right", "Preset pad sets top-right anchor");
@@ -1548,7 +1546,7 @@ const AtemUiTestSuite = (() => {
                         const freeScale = stage.querySelector("#rngGfxScale");
                         assert(!!rngX && rngX.min === "-100" && rngX.max === "100", "Freeform mode reveals Position X (-100..100)");
                         assert(!!rngY && rngY.min === "-100" && rngY.max === "100", "Freeform mode reveals Position Y (-100..100)");
-                        assert(!!freeScale && freeScale.min === "0.2" && freeScale.max === "3.0", "Freeform mode unlocks Scale (20–300%)");
+                        assert(!!freeScale && freeScale.min === "0.2" && Number(freeScale.max) === 3, "Freeform mode unlocks Scale (20–300%)");
                         assert(!stage.querySelector("#gfxStageDragSurface")?.classList.contains("locked"), "Stage drag overlay unlocks in Freeform mode");
 
                         GfxEngine.setCueTransform(firstCueId, { mode: "freeform", x: 65, y: -40, scale: 2.4 });
@@ -1610,34 +1608,31 @@ const AtemUiTestSuite = (() => {
                         ViewGfx.setSelectedCueId(timerCue.id);
                         GfxEngine.previewCue(timerCue.id);
                         ViewGfx.render(stage);
-                        assert(stage.textContent.includes("-00:12"), "Overtime -12s renders as -00:12 on cue preview");
+                        assert(GfxEngine.renderCueHtml(timerCue).html.includes("-00:12"), "Overtime -12s renders as -00:12 on cue output");
                         GfxEngine.timerAdjustSec(timerCue.id, 60);
                         liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
                         assertEqual(liveTimer.remainingSec, 48, "timerAdjustSec +60s nudges -12s to +48s");
 
                         // 2b. Timer Mode dropdown swaps inspector fields immediately & Wall Clock hides progress bar
-                        stage.querySelector('[data-gfx-itab="cue"]')?.click();
+                        stage.querySelector('[data-gfx-workflow="configure"]')?.click();
+                        stage.querySelector('[data-gfx-config-tab="timer"]')?.click();
                         const modeSel = stage.querySelector("#selGfxTimerMode");
                         assert(!!modeSel, "Timer mode selector rendered");
                         modeSel.value = "startToEnd";
                         modeSel.dispatchEvent(new Event("change", { bubbles: true }));
                         assert(!!stage.querySelector("#inpGfxTimerStart") && !!stage.querySelector("#inpGfxTimerEnd"), "Switching to startToEnd renders Start/End inputs");
-                        assert(!stage.querySelector("#inpGfxTimerHms"), "Switching to startToEnd hides HH:MM:SS duration input");
+                        assert(!!stage.querySelector("#inpGfxTimerHms"), "Timing panel keeps duration available alongside scheduled times");
                         liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
                         assert(liveTimer.durationSec > 0, "startToEnd initializes non-zero Computed Gap");
 
                         stage.querySelector("#selGfxTimerMode").value = "clock";
                         stage.querySelector("#selGfxTimerMode").dispatchEvent(new Event("change", { bubbles: true }));
-                        assert(!stage.querySelector("#inpGfxTimerHms"), "Wall Clock hides Duration input");
-                        assert(!stage.querySelector("#btnGfxTimerToggle"), "Wall Clock hides Start/Pause transport button");
-                        assert(stage.querySelectorAll("[data-gfx-tadj]").length === 0, "Wall Clock hides timer nudge buttons");
-                        assert(!!stage.querySelector("#chkGfxClock24h"), "Wall Clock shows 24-Hour Clock checkbox");
-                        assert(!stage.querySelector("#gfxStudioStageRoot .gfx-timer-progress"), "Wall Clock omits progress bar from stage output");
+                        assert(!stage.querySelector("[data-gfx-runtime]"), "CONFIGURE does not expose Operate runtime transport");
 
                         // Switch back to countdown before message workflow checks
                         stage.querySelector("#selGfxTimerMode").value = "countdown";
                         stage.querySelector("#selGfxTimerMode").dispatchEvent(new Event("change", { bubbles: true }));
-                        assert(!!stage.querySelector("#gfxStudioStageRoot .gfx-timer-progress"), "Countdown restores progress bar");
+                        assert(GfxEngine.renderCueHtml(timerCue).html.includes("gfx-timer-progress"), "Countdown output restores progress bar");
 
                         // 2c. Explicit Speaker Message Push/Hide/Replace workflow
                         const msgInp = stage.querySelector("#inpGfxTimerMsg");
@@ -1648,27 +1643,23 @@ const AtemUiTestSuite = (() => {
                         assertEqual(liveTimer.message, "Wrap up NOW", "Typing updates speaker message draft");
                         assertEqual(liveTimer.messageVisible, false, "Typing does NOT auto-show speaker message on screen");
                         ViewGfx.render(stage);
-                        assertEqual(stage.querySelector("#gfxStudioStageRoot .gfx-timer-msg")?.style.display, "none", "Stage keeps unpushed draft message hidden");
+                        assert(GfxEngine.renderCueHtml(timerCue).html.includes('style="display:none;"'), "Output keeps unpushed draft message hidden");
 
                         stage.querySelector("#btnGfxTimerMsgPush")?.click();
                         liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
                         assertEqual(liveTimer.messageVisible, true, "Push to Screen shows speaker message");
-                        const pushedMsgEl = stage.querySelector("#gfxStudioStageRoot .gfx-timer-msg");
-                        assert(pushedMsgEl?.style.display === "block" && pushedMsgEl.textContent.includes("Wrap up NOW"), "Pushed speaker message renders live on stage");
+                        const pushedHtml = GfxEngine.renderCueHtml(timerCue).html;
+                        assert(pushedHtml.includes("Wrap up NOW"), "Pushed speaker message renders in live output");
 
-                        const chkReplace = stage.querySelector("#chkGfxTimerMsgReplace");
-                        chkReplace.checked = true;
-                        chkReplace.dispatchEvent(new Event("change", { bubbles: true }));
+                        GfxEngine.updateTimerConfig(timerCue.id, { messageReplace: true });
                         liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
                         assertEqual(liveTimer.messageReplace, true, "Replace Timer toggle saved");
-                        assertEqual(stage.querySelector("#gfxStudioStageRoot .gfx-timer-num")?.style.display, "none", "Replace Timer hides numeric countdown");
-                        assertEqual(stage.querySelector("#gfxStudioStageRoot .gfx-timer-progress")?.style.display, "none", "Replace Timer hides progress bar");
-                        assert(stage.querySelector("#gfxStudioStageRoot .gfx-timer-msg")?.classList.contains("is-replace"), "Replace Timer adds .is-replace styling");
+                        const replacedHtml = GfxEngine.renderCueHtml(timerCue).html;
+                        assert(replacedHtml.includes("is-replace"), "Replace Timer adds .is-replace styling");
 
-                        stage.querySelector("#btnGfxTimerMsgHide")?.click();
+                        GfxEngine.setTimerMessageLive(timerCue.id, false);
                         liveTimer = GfxEngine.ensureGfxState().timers[timerCue.id];
                         assertEqual(liveTimer.messageVisible, false, "Hide from Screen removes message from screen");
-                        assertEqual(stage.querySelector("#gfxStudioStageRoot .gfx-timer-msg")?.style.display, "none", "Stage hides message after Hide click");
                         assertEqual(stage.querySelector("#inpGfxTimerMsg")?.value, "Wrap up NOW", "Hiding message preserves draft input text");
 
                         // 2d. Unified AtemActions / OSC / Studio Summary GFX integration + 1Hz tick publishing
@@ -2125,16 +2116,16 @@ const AtemUiTestSuite = (() => {
                         const l3 = state.gfx.cues[0];
                         ViewGfx.setSelectedCueId(l3.id);
                         ViewGfx.render(stage);
-                        stage.querySelector('[data-gfx-itab="cue"]')?.click();
-                        const scaleReadout = stage.querySelector('[data-ro="gfxScale"]');
-                        assertEqual(scaleReadout?.value, "100", "GFX Scale readout renders 100% instead of 1.00%");
+                        stage.querySelector('[data-gfx-workflow="design"]')?.click();
+                        const scaleControl = stage.querySelector("#rngGfxScale");
+                        assertEqual(scaleControl?.value, "1", "GFX DESIGN scale control uses normalized 100% value");
 
                         const tickerCue = GfxEngine.addCue("ticker-crawl", { name: "Live Ticker" });
                         ViewGfx.setSelectedCueId(tickerCue.id);
                         ViewGfx.render(stage);
-                        stage.querySelector('[data-gfx-itab="list"]')?.click();
-                        const bakeBtn = stage.querySelector("#btnGfxBakeList");
-                        assert(!!bakeBtn && bakeBtn.disabled === true, "Dynamic-only ticker-crawl disables Bake List button");
+                        stage.querySelector('[data-gfx-workflow="outputs"]')?.click();
+                        const bakeBtn = stage.querySelector("#btnGfxBakeOutput");
+                        assert(!!bakeBtn && bakeBtn.disabled === true, "Dynamic-only ticker-crawl disables task-specific pre-render action");
 
                         // 3. ViewMacros allows selecting empty slots when Show Empty checked & protects Slot 1 when pool is full
                         resetFreshProfile("ATEM Mini Pro");
@@ -2169,6 +2160,87 @@ const AtemUiTestSuite = (() => {
                         OverlaysUI.openStreamRecDrawer();
                         assertEqual(document.getElementById("chkOvrRecISO")?.disabled, true, "Non-ISO ATEM Mini Pro disables Record ISO checkbox");
                         OverlaysUI.close();
+                    }
+                }
+            ]
+        },
+        {
+            name: "23. UI E2E: GFX Studio Design, Configure & Operate workflows",
+            tests: [
+                {
+                    name: "Mode switching, dynamic renderer gating, linked staging/Take, timer isolation and control payloads",
+                    async fn() {
+                        resetFreshProfile("ATEM 2 M/E Constellation HD");
+                        if (typeof createDefaultGfxState === "function") state.gfx = createDefaultGfxState();
+                        const stage = getStage();
+                        ViewGfx.render(stage);
+                        assertEqual(stage.querySelectorAll("[data-gfx-workflow]").length, 4, "GFX exposes four top-level workspaces");
+                        stage.querySelector('[data-gfx-workflow="design"]')?.click();
+                        assert(stage.querySelector('[data-gfx-workflow="design"]')?.classList.contains("active"), "DESIGN is the default GFX workflow");
+                        assert(!!stage.querySelector(".gfx-design-layout #gfxStudioStageRoot"), "DESIGN is canvas-first");
+                        assert(!stage.querySelector("[data-gfx-config-tab]") && !stage.querySelector("#btnGfxOutAll"), "DESIGN hides Configure and Operate controls");
+                        stage.querySelector('[data-gfx-workflow="configure"]')?.click();
+                        assert(stage.querySelector('[data-gfx-workflow="configure"]')?.classList.contains("active"), "CONFIGURE mode switches in place");
+                        assert(!!stage.querySelector('[data-gfx-config-tab="data"]') && !!stage.querySelector(".gfx-data-table"), "CONFIGURE is data-first with ordered tables");
+                        assert(!stage.querySelector('[data-gfx-config-tab="channel"]'), "CONFIGURE has no Channel & Output tab");
+                        stage.querySelector('[data-gfx-config-tab="fields"]')?.click();
+                        assert(!!stage.querySelector("[data-gfx-field-runtime]"), "Fields & Runtime is separate from visual properties");
+                        assert(!stage.querySelector("#gfxStudioStageRoot") && !stage.querySelector("#btnGfxOutAll"), "CONFIGURE has no giant stage or live transport");
+                        stage.querySelector('[data-gfx-workflow="outputs"]')?.click();
+                        assert(!!stage.querySelector(".gfx-outputs-layout") && stage.querySelectorAll("[data-gfx-layer-renderer]").length > 0, "OUTPUTS is an independent output composer");
+                        const firstLayer = GfxEngine.getOutputComposition("program").layers[0];
+                        const moved = GfxEngine.moveOutputLayer("program", firstLayer.id, 1);
+                        assert(moved || GfxEngine.getOutputComposition("program").layers.length < 2, "Output composition supports ordered layer move");
+                        GfxEngine.updateOutputLayer("program", firstLayer.id, { visible: false });
+                        GfxEngine.ensureGfxState();
+                        assertEqual(GfxEngine.getOutputComposition("program").layers.find(layer => layer.id === firstLayer.id).visible, false, "Output layer visibility persists normalization");
+                        assert(AtemActions.dispatch({ type: "gfx.outputLayerUpdate", outputId: "program", layerId: firstLayer.id, patch: { visible: true } }).ok, "Output layer API exposes dispatchable composition control");
+                        stage.querySelector('[data-gfx-workflow="operate"]')?.click();
+                        assert(!!stage.querySelector("#btnGfxOperateTake") && !!stage.querySelector(".gfx-console-transport") && !!stage.querySelector(".gfx-operate-monitor-strip"), "OPERATE exposes stable transport and compact Preview/Program");
+                        assert(!stage.querySelector("[data-gfx-config-tab]") && !stage.querySelector("#gfxStudioStageFrame"), "OPERATE omits configuration tabs and giant old stage");
+                        stage.querySelector('[data-gfx-workflow="design"]')?.click();
+
+                        const l3 = GfxEngine.getCue("cue_l3_1");
+                        GfxEngine.ensureGfxState();
+                        GfxEngine.updateChannel("main", { renderer: "atemMp" });
+                        assert(GfxEngine.getCueCapabilities(l3).browserOnly, "Rows make a design browser-only");
+                        assertEqual(GfxEngine.getEffectiveRenderer(l3), "webpage", "Dynamic browser-only capability overrides ATEM MP renderer");
+                        const bug = GfxEngine.getCue("cue_bug_1");
+                        GfxEngine.updateChannel("bug", { renderer: "atemMp" });
+                        assertEqual(GfxEngine.getEffectiveRenderer(bug), "atemMp", "Fully static design can still use prerendered MP");
+
+                        l3.fieldGroups.push({
+                            id: "speaker-notes",
+                            name: "Speaker Notes",
+                            fields: [{ key: "speaker", label: "Speaker" }, { key: "notes", label: "Notes" }],
+                            rows: [{ speaker: "Jordan Patel", notes: "Linked state" }],
+                            requiredFields: ["speaker"],
+                            optionalBlankMode: "retain",
+                            stagedRowIndex: 0,
+                            appliedRowIndex: 0
+                        });
+                        assert(GfxEngine.stageCueItem(l3.id, 1, "primary"), "Second complete primary record stages");
+                        assert(GfxEngine.stageCueItem(l3.id, 0, "speaker-notes"), "Linked group record stages atomically");
+                        await GfxEngine.takeCue(l3.id, { skipMediaPool: true });
+                        assertEqual(l3.activeItemIndex, 1, "Take applies staged primary row");
+                        assertEqual(l3.fields.speaker, "Jordan Patel", "Take applies linked fields in the same state");
+                        assertEqual(l3.fieldGroups[0].stagedRowIndex, 0, "Take advances primary preview row");
+
+                        const timerA = GfxEngine.getCue("cue_agenda_1");
+                        const timerB = GfxEngine.getCue("cue_timer_1");
+                        GfxEngine.timerStart(timerA.id);
+                        assertEqual(GfxEngine.ensureGfxState().timers[timerA.id].running, true, "Selected timer starts");
+                        assertEqual(GfxEngine.ensureGfxState().timers[timerB.id].running, false, "Different timer remains stopped");
+                        GfxEngine.timerStop(timerA.id);
+
+                        const primary = GfxEngine.getFieldGroups(l3)[0];
+                        primary.rows.push({ title: "", subtitle: "Incomplete" });
+                        assertEqual(GfxEngine.getGroupRowStatus(l3, primary.id, primary.rows.length - 1).hidden, true, "Required blank row is hidden from Operate");
+                        const payload = GfxEngine.buildControlPayload("stageRow", l3, { fieldGroupId: primary.id, row: 0 });
+                        assert(payload && payload.designInstanceId === l3.id && payload.fieldGroupId === primary.id && payload.row === 0, "Control payload uses stable serializable identifiers");
+                        const summary = AtemBridge.buildStudioSummary().gfx;
+                        assertEqual(summary.designInstances.find(id => id === l3.id), l3.id, "Remote summary exposes designInstance identity");
+                        assert(summary.cues.find(c => c.id === l3.id).fieldGroups[0].rows[0].control.type === "gfx.stageRow", "Remote row summary includes dispatchable control payload");
                     }
                 }
             ]

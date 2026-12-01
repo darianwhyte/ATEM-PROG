@@ -1,6 +1,11 @@
 // =========================================================================
-// PRINTABLE ENGINEERING PATCH SHEET & CSV MANIFEST (js/patch-sheet.js)
-// Zero-dependency offline broadcast patch sheet (HTML print/PDF + CSV).
+// PRINTABLE ENGINEERING PATCH SHEET EXPORTER (js/patch-sheet.js)
+// Owner: technical documentation output. Produces a concise I/O, routing, label, MultiView, and keyer patch sheet as printable HTML/PDF or CSV.
+// Exports/entry points: global `PatchSheetExporter` with HTML/CSV build, print, and download methods.
+// Load: classic script after profiles/state/sources; browser window/Blob/download APIs are required only for print/download.
+// State/resources: reads profile, inputs, outputs, workspaces, DSKs, MultiView, media, and labels; output is derived and non-mutating.
+// Flow: project UI requests a format -> rows are collected/escaped -> a print window or CSV download is created.
+// Troubleshoot: verify the source/profile count and missing label fallbacks first, then HTML escaping or CSV delimiter/line-ending output.
 // =========================================================================
 
 const PatchSheetExporter = (() => {

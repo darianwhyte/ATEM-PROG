@@ -1,8 +1,14 @@
 // =========================================================================
-// ATEM ETHERNET BRIDGE OUTBOUND SYNC (js/bridge/sync-out.js)
-// - Media pool uploads (stills & frame-by-frame clips)
-// - Selective & full configuration push to ATEM hardware
-// - SwitcherEngine live outbound change subscription & throttling
+// STUDIO -> ATEM HARDWARE OUTBOUND SYNC (js/bridge/sync-out.js)
+//
+// Owns: serializing browser state into bridge commands, selective/full config
+// pushes, and frame-by-frame still/clip uploads to the hardware Media Pool.
+// bindEngineOutboundSync() subscribes to SwitcherEngine/domain notifications;
+// high-rate operations are paced and guarded by atem-bridge.js.
+// Source IDs, DVE values, crops, gains, and rates are converted to ATEM numeric
+// protocol units here before reaching bridge/atem-commands.js.
+// Debug: verify the app state and notification reason, inspect the emitted
+// command/scale here, then continue into the matching bridge command case.
 // =========================================================================
 
 import { MV_LAYOUT_TO_ATEM } from "./sync-in.js";

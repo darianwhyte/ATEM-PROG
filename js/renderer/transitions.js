@@ -1,6 +1,11 @@
 // =========================================================================
-// TRANSITION COMPOSITOR (js/renderer/transitions.js)
-// Mix, Dip, Wipe (18 ATEM patterns) & DVE transitions between PGM & PVW.
+// TRANSITION CANVAS COMPOSITOR (js/renderer/transitions.js)
+// Owner: transition raster effects. Blends Program/Preview with Mix, Dip, Wipe, DVE, Stinger-style effects, and Fade-to-Black dependencies.
+// Exports/entry points: ESM `compositeTransition` plus transition geometry/math helpers.
+// Load: ESM by CanvasRenderer; expects same-size readable Program/Preview canvases and a normalized transition progress.
+// State/resources: uses caller canvases and transition params; owns only scratch/derived geometry and does not persist switcher state.
+// Flow: normalized progress/style -> render pattern/transform mask -> composite source frames onto the supplied target canvas.
+// Troubleshoot: verify canvas sizes and progress/style normalization first, then pattern parameter mapping and DVE/fade alpha ordering.
 // =========================================================================
 
 export function compositeTransition(targetCanvas, pgmCanvas, pvwCanvas, progress, style = "Mix", params = {}, deps = {}) {

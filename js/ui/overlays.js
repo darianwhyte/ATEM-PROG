@@ -1,6 +1,11 @@
 // =========================================================================
-// UNIFIED OVERLAYS COORDINATOR (js/ui/overlays.js)
-// - Thin ES Module facade delegating drawers and modals to js/overlays/*.js
+// UNIFIED OVERLAY COORDINATOR (js/ui/overlays.js)
+// Owner: Studio overlay shell. Owns backdrop/focus/lifecycle routing and delegates concrete drawers/modals to `js/overlays/*`.
+// Exports/entry points: `AppOverlays` (ESM/global) for opening/closing bridge, capture, project, macro, and stream/record surfaces.
+// Load: ESM after delegated overlay modules and `AppUI`; requires shared overlay backdrop nodes in the main document.
+// State/resources: owns active overlay/backdrop/focus state only; child modules delegate domain changes through engines, storage, import/export, and bridge APIs.
+// Flow: shell/menu request -> coordinator ensures backdrop/context -> delegated renderer wires controls -> close restores focus and active state.
+// Troubleshoot: inspect active overlay and delegate import first, then missing backdrop DOM, stale close callbacks, or modal focus restoration.
 // =========================================================================
 
 import { renderStreamRecDrawer } from "../overlays/stream-rec-drawer.js";

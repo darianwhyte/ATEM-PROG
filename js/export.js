@@ -1,3 +1,13 @@
+// =========================================================================
+// BLACKMAGIC XML AND MEDIA ARCHIVE EXPORTER (js/export.js)
+// Owner: XML output. Compiles canonical state into official ATEM 1.5 XML and bundles optional Media Pool/project assets for download.
+// Exports/entry points: global XML compile/export helpers and `ExportManager` for XML and ZIP packaging.
+// Load: classic script after `AtemXml`, state/profile helpers, and macro codec; ZIP paths require `jszip.min.js` and browser Blob/download APIs.
+// State/resources: reads state/media/macros and converts values without intentionally mutating the project; reads local object URLs/base64 assets for archives.
+// Flow: selected project sections serialize to ATEM schema, Macro ops are filtered, then XML/blob/ZIP is emitted to the UI download path.
+// Troubleshoot: compare omitted state fields with section options and ATEM source conversion first, then macro filtering/media fetch and ZIP availability.
+// =========================================================================
+
 async function compileXml(projectName = "atem_prog_setup", options = undefined) {
     if (!options || typeof options !== "object" || Object.keys(options).length === 0) {
         options = {

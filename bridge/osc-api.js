@@ -1,8 +1,12 @@
 // =========================================================================
-// COMPANION HTTP + ZERO-DEPENDENCY OSC ADAPTER (bridge/osc-api.js)
-// - Pure OSC 1.0 UDP binary packet & bundle parser
-// - Companion / Automation REST API (/api/state, /api/osc, /api/action)
-// - Optional UDP OSC listener enabled via ATEM_OSC_PORT env var
+// COMPANION / OSC API ADAPTER (bridge/osc-api.js)
+//
+// Owns: automation REST routes, OSC 1.0 packet/bundle parsing, address mapping,
+// validation, and optional UDP listener startup. Valid commands become the same
+// canonical actions used by the touch remote; server.js supplies live state
+// and the final dispatch handlers. Access checks are shared with auth.js.
+// Debug: parser/address failures belong here; action rejections continue into
+// correlated API responses; missing outbound feedback belongs in feedback.js.
 // =========================================================================
 
 const dgram = require("dgram");

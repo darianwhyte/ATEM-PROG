@@ -1,6 +1,11 @@
 // =========================================================================
-// MEDIA POOL STILL & CLIP TRANSPORT RENDERER (js/renderer/media-clips.js)
-// Handles still image / alpha key caching and live video clip playback.
+// MEDIA PLAYER STILL AND CLIP TRANSPORT (js/renderer/media-clips.js)
+// Owner: Media Player frame transport. Caches still/key images and drives live clip seek/play/pause using a visibility-aware animation loop.
+// Exports/entry points: ESM helpers for active/live clip IDs, image loading, clip synchronization/control, and renderer lifecycle.
+// Load: ESM by CanvasRenderer; requires decoded `<img>`/`<video>` assets, object URLs, and browser visibility/animation APIs.
+// State/resources: owns media caches, video element/timing/RAF/visibility state; reads `state.media` and `state.mediaPlayers` without owning persistence.
+// Flow: active MP assignment -> load/cue media -> clip transition to Program starts playback -> per-frame renderer draws current still/video/key frame.
+// Troubleshoot: inspect source/asset ID and readyState/object URL first, then active program clip IDs, visibility pause, and RAF tick loop.
 // =========================================================================
 
 let _videoRafId = null;

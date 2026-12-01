@@ -1,7 +1,11 @@
 // =========================================================================
-// BROADCAST GFX TEMPLATE LIBRARY & SAFE RENDERER (js/gfx/templates.js)
-// Shared across GFX Studio Preview, Path A PNG Rasterizer, and Path B Live Output.
-// Zero external dependencies; strict HTML escaping on all dynamic fields.
+// BROADCAST GFX TEMPLATE LIBRARY AND SAFE RENDERER (js/gfx/templates.js)
+// Owner: GFX markup generation. Defines built-in cue templates, layout/animation metadata, field sanitization, transform CSS, and timer formatting/math.
+// Exports/entry points: template constants and ESM helpers for lookup, field resolution, HTML/CSS rendering, transforms, duration, and timer state.
+// Load: ESM with no external packages; callers render generated markup in Studio, rasterizer, or isolated live-output documents.
+// State/resources: pure derived functions over cue/template values plus built-in constants; custom templates are supplied from `state.gfx` by callers.
+// Flow: cue + selected template + data row -> resolved/escaped fields -> CSS/HTML/transform output consumed by preview, static PNG, or webpage output.
+// Troubleshoot: inspect template/field IDs and sanitization first, then timer units and transform/position precedence.
 // =========================================================================
 
 export const GFX_ANIMATIONS = [

@@ -1,11 +1,11 @@
 // =========================================================================
-// UNIFIED ACTION DISPATCHER & OSC/COMPANION ADAPTER (js/core/actions.js)
-// Single validated control surface for Switcher Console, Touch Remote,
-// Cue Stack, Companion HTTP (/api/action), and UDP OSC (/atem/*).
-// Calling flow:
-//   Caller -> AtemActions.dispatch(action) | dispatchOsc(address, args)
-//          -> HANDLERS[canonicalType]() -> SwitcherEngine / Gfx / CueStack / Audio
-// Returns { ok, action, error } so bridge/server.js can return HTTP 200/400.
+// UNIFIED ACTION AND OSC/COMPANION DISPATCHER (js/core/actions.js)
+// Owner: external control gateway. Validates and canonicalizes actions from UI, Touch Remote, Cue Stack, Companion HTTP, and UDP OSC.
+// Exports/entry points: `AtemActions` with `dispatch`, `dispatchOsc`, `parseOscPath`, and `listActions` (also exposed on `window`).
+// Load: ESM after domain engines/globals it resolves lazily; depends on their public APIs and one-based external/index conventions.
+// State/resources: normally delegates rather than owning state; validates profile/resource bounds before invoking Switcher/GFX/CueStack/Audio engines.
+// Flow: caller -> normalize/validate -> handler -> domain engine -> `{ok, action, error}` result for bridge/remote acknowledgement.
+// Troubleshoot: inspect alias/canonical type and OSC argument parsing first, then the handler's resource/profile validation.
 // =========================================================================
 
 const TRANSITION_STYLES = new Set(["Mix", "Dip", "Wipe", "DVE"]);
@@ -359,15 +359,18 @@ const HANDLERS = {
     "gfx.take"(a) {
         const eng = getGfxEngineRef();
         if (!eng) return "GfxEngine unavailable";
-        const cue = resolveGfxCueRef(eng, a.cueId ?? a.cue);
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
         if (!cue) return "GFX cue not found";
+        if (a.row !== undefined && !eng.stageCueItem?.(cue.id, Number(a.row), a.fieldGroupId || "primary")) {
+            return "Invalid or incomplete GFX record";
+        }
         eng.takeCue(cue.id, a.opts || {});
         return null;
     },
     "gfx.toggle"(a) {
         const eng = getGfxEngineRef();
         if (!eng) return "GfxEngine unavailable";
-        const cue = resolveGfxCueRef(eng, a.cueId ?? a.cue);
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
         if (!cue) return "GFX cue not found";
         const outId = cue.outputId || "program";
         const chId = cue.channelId || "main";
@@ -413,14 +416,80 @@ const HANDLERS = {
     "gfx.stepItem"(a) {
         const eng = getGfxEngineRef();
         if (!eng) return "GfxEngine unavailable";
-        const cue = resolveGfxCueRef(eng, a.cueId ?? a.cue);
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
         if (!cue) return "GFX cue not found";
         return eng.stepCueItem(cue.id, Number(a.delta) || 1) ? null : "GFX cue has no Data List items";
+    },
+    "gfx.stageRow"(a) {
+        const eng = getGfxEngineRef();
+        if (!eng) return "GfxEngine unavailable";
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
+        if (!cue) return "GFX design instance not found";
+        return eng.stageCueItem?.(cue.id, Number(a.row ?? a.rowIndex ?? 0), a.fieldGroupId || "primary")
+            ? null
+            : "Invalid or incomplete GFX record";
+    },
+    "gfx.clearField"(a) {
+        const eng = getGfxEngineRef();
+        if (!eng) return "GfxEngine unavailable";
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
+        if (!cue || !a.field) return "GFX design instance or field not found";
+        eng.setCueField(cue.id, String(a.field), "");
+        return null;
+    },
+    "gfx.channelTransport"(a) {
+        const eng = getGfxEngineRef();
+        if (!eng) return "GfxEngine unavailable";
+        const op = String(a.operation || a.action || "").toLowerCase();
+        const outputId = a.outputId || "program";
+        const channelId = a.channelId || "main";
+        if (op === "out" || op === "off" || op === "clear") {
+            return eng.outSlot(outputId, channelId) ? null : "GFX channel not found";
+        }
+        if (op === "reset") {
+            const priorCueId = eng.getSlot(outputId, channelId)?.onAirCueId;
+            eng.outSlot(outputId, channelId);
+            const cueRef = a.designInstanceId || a.cueId || priorCueId;
+            const cue = resolveGfxCueRef(eng, cueRef);
+            if (cue) eng.timerReset(cue.id);
+            return null;
+        }
+        return "Unknown GFX channel transport operation";
+    },
+    "gfx.setRenderer"(a) {
+        const eng = getGfxEngineRef();
+        if (!eng) return "GfxEngine unavailable";
+        if (a.renderer !== "webpage" && a.renderer !== "atemMp") return "Invalid GFX renderer";
+        return eng.updateChannel(a.channelId || "main", { renderer: a.renderer }) ? null : "GFX channel not found";
+    },
+    "gfx.outputLayerAdd"(a) {
+        const eng = getGfxEngineRef();
+        if (!eng) return "GfxEngine unavailable";
+        return eng.addOutputLayer?.(a.outputId || "program", a.designInstanceId || a.cueId, a)
+            ? null : "GFX output or design instance not found";
+    },
+    "gfx.outputLayerUpdate"(a) {
+        const eng = getGfxEngineRef();
+        if (!eng) return "GfxEngine unavailable";
+        return eng.updateOutputLayer?.(a.outputId || "program", a.layerId, a.patch || a)
+            ? null : "GFX output layer not found";
+    },
+    "gfx.outputLayerMove"(a) {
+        const eng = getGfxEngineRef();
+        if (!eng) return "GfxEngine unavailable";
+        return eng.moveOutputLayer?.(a.outputId || "program", a.layerId, Number(a.delta) || 1)
+            ? null : "GFX output layer cannot move";
+    },
+    "gfx.outputLayerRemove"(a) {
+        const eng = getGfxEngineRef();
+        if (!eng) return "GfxEngine unavailable";
+        return eng.removeOutputLayer?.(a.outputId || "program", a.layerId)
+            ? null : "GFX output layer not found";
     },
     "gfx.timerStart"(a) {
         const eng = getGfxEngineRef();
         if (!eng) return "GfxEngine unavailable";
-        const cue = resolveGfxCueRef(eng, a.cueId ?? a.cue);
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
         if (!cue) return "GFX cue not found";
         eng.timerStart(cue.id);
         return null;
@@ -428,15 +497,23 @@ const HANDLERS = {
     "gfx.timerPause"(a) {
         const eng = getGfxEngineRef();
         if (!eng) return "GfxEngine unavailable";
-        const cue = resolveGfxCueRef(eng, a.cueId ?? a.cue);
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
         if (!cue) return "GFX cue not found";
         eng.timerPause(cue.id);
+        return null;
+    },
+    "gfx.timerStop"(a) {
+        const eng = getGfxEngineRef();
+        if (!eng) return "GfxEngine unavailable";
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
+        if (!cue) return "GFX cue not found";
+        eng.timerStop(cue.id);
         return null;
     },
     "gfx.timerToggle"(a) {
         const eng = getGfxEngineRef();
         if (!eng) return "GfxEngine unavailable";
-        const cue = resolveGfxCueRef(eng, a.cueId ?? a.cue);
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
         if (!cue) return "GFX cue not found";
         const t = eng.ensureGfxState?.().timers?.[cue.id];
         if (t?.running) eng.timerPause(cue.id);
@@ -446,7 +523,7 @@ const HANDLERS = {
     "gfx.timerReset"(a) {
         const eng = getGfxEngineRef();
         if (!eng) return "GfxEngine unavailable";
-        const cue = resolveGfxCueRef(eng, a.cueId ?? a.cue);
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
         if (!cue) return "GFX cue not found";
         eng.timerReset(cue.id, a.duration !== undefined ? a.duration : null);
         return null;
@@ -454,7 +531,7 @@ const HANDLERS = {
     "gfx.timerAdjust"(a) {
         const eng = getGfxEngineRef();
         if (!eng) return "GfxEngine unavailable";
-        const cue = resolveGfxCueRef(eng, a.cueId ?? a.cue);
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
         if (!cue) return "GFX cue not found";
         eng.timerAdjustSec(cue.id, Number(a.deltaSec ?? a.delta) || 0);
         return null;
@@ -462,7 +539,7 @@ const HANDLERS = {
     "gfx.timerMessage"(a) {
         const eng = getGfxEngineRef();
         if (!eng) return "GfxEngine unavailable";
-        const cue = resolveGfxCueRef(eng, a.cueId ?? a.cue);
+        const cue = resolveGfxCueRef(eng, a.designInstanceId ?? a.cueId ?? a.cue);
         if (!cue) return "GFX cue not found";
         eng.setTimerMessageLive(cue.id, a.visible !== false, {
             message: a.message,
@@ -670,6 +747,7 @@ function parseOscPath(address, args = []) {
     // /atem/gfx/...
     if (parts[0] === "gfx" && parts.length >= 2) {
         if (parts[1] === "take") return { type: "gfx.take", cueId: args[0] };
+        if (parts[1] === "stage") return { type: "gfx.stageRow", designInstanceId: args[0], fieldGroupId: args[1] ? String(args[1]) : "primary", row: Number(args[2]) || 0 };
         if (parts[1] === "toggle") return { type: "gfx.toggle", cueId: args[0] };
         if (parts[1] === "out") {
             if (!args.length) return { type: "gfx.outAll" };
@@ -687,6 +765,7 @@ function parseOscPath(address, args = []) {
             const sub = parts[2];
             if (sub === "start") return { type: "gfx.timerStart", cueId: args[0] };
             if (sub === "pause") return { type: "gfx.timerPause", cueId: args[0] };
+            if (sub === "stop") return { type: "gfx.timerStop", cueId: args[0] };
             if (sub === "toggle") return { type: "gfx.timerToggle", cueId: args[0] };
             if (sub === "reset") return { type: "gfx.timerReset", cueId: args[0], duration: args[1] };
             if (sub === "adjust") return { type: "gfx.timerAdjust", cueId: args[0], deltaSec: Number(args[1]) || 0 };

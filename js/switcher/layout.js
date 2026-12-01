@@ -1,7 +1,11 @@
 // =========================================================================
-// SWITCHER LAYOUT ENGINE, PERSISTENCE & PRESETS (js/switcher/layout.js)
-// Pure 24-column grid geometry, clamping, legacy 12-col migration, collision
-// resolution, item filtering, and localStorage persistence helpers.
+// SWITCHER LAYOUT GEOMETRY, PERSISTENCE, AND PRESETS (js/switcher/layout.js)
+// Owner: Switcher panel layout. Defines 24-column grid geometry, default/preset regions, clamping, collision resolution, filtering, migration, and storage.
+// Exports/entry points: layout constants plus functions for defaults, normalization, serialization, migration, collision resolution, and localStorage access.
+// Load: ESM by Switcher UI after global state; saved schemas may include legacy 12-column layouts that must be migrated.
+// State/resources: reads profile/workspace availability; stores M/E and custom grid configurations in dedicated `localStorage` keys.
+// Flow: Switcher coordinator loads/normalizes a layout -> grid UI changes coordinates -> persistence helpers write and later restore presets.
+// Troubleshoot: verify layout version/key and migrated column values first, then block type bounds and collision resolver constraints.
 // =========================================================================
 
 export const LAYOUT_KEY = "atem_prog_switcher_layout_v5";

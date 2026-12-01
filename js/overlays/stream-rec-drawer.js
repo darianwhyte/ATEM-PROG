@@ -1,5 +1,11 @@
 // =========================================================================
-// LIVE STREAMING & DISK RECORDING DRAWER (js/overlays/stream-rec-drawer.js)
+// LIVE STREAMING AND DISK RECORDING DRAWER (js/overlays/stream-rec-drawer.js)
+// Owner: stream/record controls. Edits service/platform/disk/status options and invokes supported live transport controls.
+// Exports/entry points: ESM `renderStreamRecDrawer` consumed by `AppOverlays`.
+// Load: ESM after streaming defaults/SwitcherEngine/AtemBridge; duration/status updates depend on engine ticks and model capability.
+// State/resources: reads/mutates `state.streaming` and `state.recording` through SwitcherEngine delegation; drawer owns no durable data.
+// Flow: control edit -> transport engine method -> notification/publish -> status drawer and bridge hardware state refresh.
+// Troubleshoot: verify profile support and transport status transition first, then platform/disk validation and latest bridge snapshot.
 // =========================================================================
 
 export function renderStreamRecDrawer(ctx) {

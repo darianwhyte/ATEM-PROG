@@ -1,13 +1,14 @@
 // =========================================================================
-// ATEM-PROG LOCAL HTTP + WEBSOCKET <-> ATEM ETHERNET BRIDGE (bridge/server.js)
-// - Thin coordinator wiring:
-//   1) Static asset server (ATEM-PROG.html, remote.html, gfx-output.html, launcher.html)
-//   2) Companion HTTP / SSE / OSC REST API (delegated to bridge/osc-api.js)
-//   3) Launcher Health & Hardware Lifecycle API (/api/health, /api/status, /api/connect)
-//   4) WebSocket hub routing:
-//      - Tagged Studio tabs (_isStudioClient) <-> Switcher / GFX / Cue / Audio actions
-//      - Passive LAN tablets (remote.html) & Browser Sources (gfx-output.html)
-//   5) atem-connection UDP 9910 bridge, mDNS discovery & 15Hz Fairlight meter coalescer
+// BRIDGE PROCESS COORDINATOR (bridge/server.js)
+//
+// Owns: HTTP/static serving, WebSocket routing, ATEM connection lifecycle,
+// hardware subscriptions, compact state broadcasts, and Companion/OSC wiring.
+// Flow: Studio command -> executeAtemCommand -> atem-connection; hardware event
+// -> snapshot / SSE / WS -> browser apply path. Studio tabs and passive remote
+// or GFX clients are routed separately so privileged actions remain controlled.
+// Delegates: command translation, snapshots, auth, discovery, OSC/API handling.
+// Debug: start at /api/health metrics, then the "state", "levelChanged", or
+// command path to locate stale or missing hardware data.
 // =========================================================================
 
 const http = require("http");

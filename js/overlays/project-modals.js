@@ -1,6 +1,11 @@
 // =========================================================================
-// PROJECT SETTINGS, PORTABLE SHOW FILE & XML IMPORT/EXPORT MODALS
-// (js/overlays/project-modals.js)
+// PROJECT SETTINGS, PORTABLE SHOW, AND XML MODALS (js/overlays/project-modals.js)
+// Owner: project-level dialogs. Handles project/profile settings plus `.atemprog.json`, ATEM XML/ZIP, and patch-sheet import/export workflows.
+// Exports/entry points: ESM `openProjectModal`, `openExportModal`, and `openImportModal` consumed by the overlay coordinator.
+// Load: ESM after StateStorage/ImportManager/ExportManager/PatchSheetExporter and AppUI; uses File, Blob, DOMParser, and JSZip on applicable paths.
+// State/resources: project metadata/profile and section options flow through state storage/import/export owners; modal selections are transient.
+// Flow: file/option selection -> validate and invoke storage/codec module -> on success refresh state/shell or download artifact -> close/toast.
+// Troubleshoot: inspect file type/schema and selected section flags first, then profile compatibility and the delegated import/export error.
 // =========================================================================
 
 export function openProjectModal(ctx) {

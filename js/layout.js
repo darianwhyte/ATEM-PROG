@@ -1,3 +1,13 @@
+// =========================================================================
+// ATEM CANVAS COORDINATE HELPERS (js/layout.js)
+// Owner: spatial geometry. Converts ATEM DVE/SuperSource units to canvas pixels and provides snapping used by Compose editing.
+// Exports/entry points: global geometry helpers including `snap`, `atemToCanvas`, and inverse coordinate conversion utilities.
+// Load: classic script before rendering/Compose; assumes the ATEM 32 x 18 virtual coordinate space and square-pixel canvas dimensions.
+// State/resources: consumes box/DVE descriptors and caller dimensions; does not mutate `state` directly.
+// Flow: Compose pointer gestures and canvas rendering convert between screen pixels and ATEM `x/y/size` values through this module.
+// Troubleshoot: check unit ranges and aspect ratio first, then the drag resize/snap call site for stale canvas bounds.
+// =========================================================================
+
 const GRID = 0.1;
 
 function snap(value) {

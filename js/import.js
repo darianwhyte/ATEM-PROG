@@ -1,3 +1,13 @@
+// =========================================================================
+// BLACKMAGIC ATEM XML IMPORTER (js/import.js)
+// Owner: XML ingestion. Parses official ATEM 1.5 profile XML into selective Switcher, routing, media, MultiView, and macro state.
+// Exports/entry points: global `importXmlProfile`/`ImportManager` used by Start and project import flows.
+// Load: classic script after state, AtemXml, profile/source helpers, and MacroEngine; browser `DOMParser` is required.
+// State/resources: reads the XML document and mutates canonical state only for requested sections; optional media ZIP extraction is performed upstream/alongside.
+// Flow: parse/validate profile -> decode ATEM values -> apply selected categories atomically where supported -> notify/history/save consumers.
+// Troubleshoot: start with XML element/attribute spelling and profile version, then source ID/color/coordinate codec conversion and section option flags.
+// =========================================================================
+
 async function importXmlProfile(xmlString, options = {
     mixEffects: true,
     superSource: true,

@@ -1,6 +1,11 @@
 // =========================================================================
-// COMPOSE INSPECTOR PANEL (js/compose/inspector.js)
-// Renders and wires inspector controls for SuperSource Boxes/Art, M/E BG/USKs, and DSKs.
+// COMPOSE INSPECTOR CONTROLS (js/compose/inspector.js)
+// Owner: Compose parameter UI. Renders and wires source, crop, mask, border, DVE, transform, flying-key, Art, M/E, and DSK controls.
+// Exports/entry points: ESM `buildSourceOptions`, `renderInspectorBodyHtml`, and `wireInspectorControls`.
+// Load: ESM after source/state/engine helpers and `AppUI`; receives selected live workspace plus callbacks from `ViewCompose`.
+// State/resources: reads/mutates layer parameters through SwitcherEngine setters; preserves linked-slider behavior and transient tab/expanded state locally.
+// Flow: selected target chooses control schema -> input events update engine state/readouts -> structural reasons rerender only when controls appear/disappear.
+// Troubleshoot: inspect target key/type and capability first, then linked slider data attributes and structural-vs-live notification reasons.
 // =========================================================================
 
 export function buildSourceOptions(destType, selectedId, ws) {

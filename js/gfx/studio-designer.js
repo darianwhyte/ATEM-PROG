@@ -1,7 +1,11 @@
 // =========================================================================
-// CUSTOM GFX DESIGNER — VISUAL DRAG/DRAW + HTML/CSS EDITOR (js/gfx/studio-designer.js)
-// Allows users to draw shapes, add text/badge/timer/logo elements with
-// drag-to-move & resize handles, OR switch any template to full HTML & CSS.
+// CUSTOM GFX VISUAL AND HTML/CSS DESIGNER (js/gfx/studio-designer.js)
+// Owner: custom GFX editing. Supports visual shape/text/timer/logo placement with drag/resize plus raw HTML/CSS and template sanitization.
+// Exports/entry points: ESM designer render/select/cleanup functions consumed by `ViewGfx`.
+// Load: ESM after GfxEngine/templates; requires DOM/CSSOM, pointer events, File/image URL APIs, and the main shell modal context.
+// State/resources: reads/mutates custom template elements and cue previews through GfxEngine; owns transient selection/gesture/editor state and object URLs.
+// Flow: choose/create template -> edit visual/raw representation -> sanitize/normalize -> save Gfx template -> preview/raster/output paths use it.
+// Troubleshoot: check selected template/element IDs and staged draft first, then pointer scaling, CSS sanitizer, and File/object-URL cleanup.
 // =========================================================================
 
 import { GfxEngine } from "./engine.js";

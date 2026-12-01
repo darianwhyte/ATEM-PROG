@@ -1,7 +1,14 @@
 // =========================================================================
-// ATEM ETHERNET BRIDGE INBOUND SYNC (js/bridge/sync-in.js)
-// - Applies hardware snapshots to Studio state (full pull, selective, live)
-// - Parses hardware macros, still downloads, and clip previews
+// ATEM HARDWARE -> STUDIO INBOUND SYNC (js/bridge/sync-in.js)
+//
+// Owns: converting compact bridge snapshots, raw ATEM numeric IDs, and
+// transition enum values into the browser's canonical global state.
+// Supports full pulls, selective sections, and frequent live hardware echoes.
+// Also imports downloaded macros/stills/clips and reconciles local assets.
+// Echo guards supplied by atem-bridge.js prevent delayed hardware feedback
+// from overwriting active outbound drags, transitions, and animations.
+// Debug: snapshot fields enter through bridge/snapshot.js, map in this module,
+// then trigger AppUI/engine refresh reasons. Compare IDs and guard keys first.
 // =========================================================================
 
 export const VIDEO_MODE_DIMS = {

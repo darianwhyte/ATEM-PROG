@@ -1,8 +1,11 @@
 // =========================================================================
-// COMPACT UNDO / REDO HISTORY ENGINE (js/history.js)
-// Stores lightweight config-only JSON snapshots (~8-25 KB each; zero image
-// blobs/base64), coalesces continuous slider/drag gestures, and restores
-// switcher state without disturbing live media URLs or thumbnails.
+// COMPACT UNDO/REDO HISTORY ENGINE (js/history.js)
+// Owner: editing history. Captures lightweight show snapshots, coalesces drag gestures, and restores Switcher/GFX/Cue Stack/Audio configuration.
+// Exports/entry points: global `HistoryManager` (`init`, `checkpoint`, `scheduleCommit`, `undo`, `redo`, and compact capture/apply helpers).
+// Load: classic script after `state.js`/`engine.js`; subscribers expect stable reason strings and serializable state.
+// State/resources: reads canonical state but strips binary media/thumbnails and volatile meter data; keeps a 50-step in-memory stack.
+// Flow: engine/domain notifications create checkpoints; undo/redo applies a compact blob and requests a full UI/bridge refresh.
+// Troubleshoot: inspect the notify reason/filter and coalescing window first, then the compact serializer for omitted or retained fields.
 // =========================================================================
 
 const HistoryManager = (() => {

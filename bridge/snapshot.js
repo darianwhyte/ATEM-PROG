@@ -1,8 +1,13 @@
 // =========================================================================
-// COMPACT ATEM HARDWARE SNAPSHOT & BINARY CODECS (bridge/snapshot.js)
-// - Pure state snapshot normalization from atem-connection state
-// - Zero-dependency 32-bit RGBA -> BMP encoder
-// - Hardware macro binary command parser
+// HARDWARE SNAPSHOT NORMALIZER + CODECS (bridge/snapshot.js)
+//
+// Owns: reducing firmware-dependent atem-connection state into compact JSON
+// for js/bridge/sync-in.js, plus RGBA/BMP and hardware macro binary helpers.
+// It supports full or selective pull data across M/E, keyers, routing, MV,
+// audio, stream/record, media, labels, Bus Mapping, and macros. Numeric ATEM
+// IDs/enums are preserved for the browser sync layer to map to app semantics.
+// Debug: missing pull data starts in this reducer; corrupt still pixels start
+// in rgbaToBmpDataUrl(); macro/XML issues start in the binary macro parser.
 // =========================================================================
 
 function rgbaToBmpDataUrl(rgbaBuffer, width, height) {

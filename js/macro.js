@@ -1,3 +1,13 @@
+// =========================================================================
+// ATEM MACRO POOL AND OPERATION EXECUTOR (js/macro.js)
+// Owner: macro domain. Stores the 100-slot macro pool, validates and executes ATEM XML operations, and classifies LIVE/PVW/EMPTY impact.
+// Exports/entry points: global `MacroEngine` for pool CRUD, op catalog/execution, import/export filtering, impact classification, and action logging.
+// Load: classic script after `state`, `SwitcherEngine`, and `AtemXml`; GFX/CueStack handlers are resolved when available.
+// State/resources: mutates `state.macros`; macro operations call canonical engines and may mutate Switcher/GFX/transport state.
+// Flow: recorder/editor/hardware catalog produces op objects; executor translates each op into an engine/API call, skipping muted steps.
+// Troubleshoot: inspect op `id`/attributes and mute filtering first, then source/target profile validation and the specific execution handler.
+// =========================================================================
+
 const MacroEngine = (() => {
     // =========================================================================
     // STATE & CONSTANTS

@@ -1,8 +1,11 @@
 // =========================================================================
-// PATH A: ATEM MEDIA POOL PNG RASTERIZER & SAFE SWAP SEQUENCER (js/gfx/rasterizer.js)
-// - Renders any GFX cue into a transparent 1920x1080 RGBA PNG
-// - Supports 1-MP Safe Swap (Fade Off -> Swap Slot -> Fade Back On)
-// - Supports 2+ MP Ping-Pong and Batch Pre-Baking entire Data Lists
+// ATEM MEDIA POOL GFX RASTERIZER AND SAFE SWAP (js/gfx/rasterizer.js)
+// Owner: static GFX hardware path. Rasterizes template cues to transparent 1920x1080 assets and orchestrates one-/multi-MP safe swaps or pre-bakes.
+// Exports/entry points: ESM rasterize/upload/preview and safe-swap/pre-bake functions used by GfxEngine/ViewGfx.
+// Load: ESM after templates, Canvas/SVG/image encoders, storage/media APIs, `AtemBridge`, and SwitcherEngine; hardware mode requires connected sync.
+// State/resources: reads cues/state and writes temporary canvases, media pool asset metadata, MP assignments, and DSK/USK routing during swaps.
+// Flow: render cue HTML into image -> RGBA/PNG upload -> DSK/MP fade or ping-pong sequence -> restore live routing safely on completion/failure.
+// Troubleshoot: verify template raster readiness/CORS and target slot bounds first, then upload ack, MP count, and swap cleanup/finalization.
 // =========================================================================
 
 import { GFX_BASE_CSS, renderCueHtml, resolveCueFields, getBuiltinTemplate, canPrebakeCue } from "./templates.js";

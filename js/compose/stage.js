@@ -1,6 +1,11 @@
 // =========================================================================
-// COMPOSE STAGE INTERACTION & OVERLAYS (js/compose/stage.js)
-// Renders stage status pills, interactive DVE/Box/Mask overlays, and pointer drag/resize.
+// COMPOSE STAGE OVERLAYS AND POINTER INTERACTIONS (js/compose/stage.js)
+// Owner: visual Compose manipulation. Renders stage status/selection/mask overlays and handles DVE/Box drag and resize gestures.
+// Exports/entry points: ESM stage HTML/live-overlay functions plus `wireCanvasDrag`.
+// Load: ESM after layout/state/engine globals; receives a live workspace and canvas container with stable dimensions.
+// State/resources: owns transient pointer gesture state and overlays; mutates target Box/DVE state via SwitcherEngine or supplied callbacks.
+// Flow: canvas selection -> overlay coordinates from ATEM geometry -> pointer delta -> engine update -> live redraw while avoiding full DOM rebuilds.
+// Troubleshoot: verify selected target and simulated-source rules first, then pointer bounds, coordinate conversion, and linked overlay element IDs.
 // =========================================================================
 
 function isSimulatedSource(sourceId) {

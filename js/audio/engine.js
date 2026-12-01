@@ -1,7 +1,11 @@
 // =========================================================================
-// BASIC AUDIO MIXER ENGINE (js/audio/engine.js)
-// Fairlight & Classic ATEM audio mixer state, 2-way hardware sync,
-// 15Hz meter hold/decay, and unified transport/OSC control.
+// FAIRLIGHT AND CLASSIC AUDIO MIXER ENGINE (js/audio/engine.js)
+// Owner: audio domain. Normalizes Fairlight/Classic mixer state, parameter edits, hardware snapshots, meter curves/peaks, and transport/OSC commands.
+// Exports/entry points: `AudioMixerEngine` (ESM/global) plus `formatDb`/`dbToMeterPct`; includes subscriptions and hardware snapshot/level application.
+// Load: ESM after profiles/state/history/bridge globals; classic and Fairlight use different gain/balance/mix numeric conventions.
+// State/resources: initializes/mutates `state.audio.channels/master/meters`; stores listeners and peak levels, and triggers persistence/bridge/UI notifications.
+// Flow: UI/action edits call engine setters -> notify/pacer sends hardware commands; 15 Hz inbound level frames update meters without full DOM/state serialization.
+// Troubleshoot: verify audio system and source ID/channel key first, then dB/mix convention conversion, guard behavior, and meter reason/element mapping.
 // =========================================================================
 
 const _listeners = new Set();

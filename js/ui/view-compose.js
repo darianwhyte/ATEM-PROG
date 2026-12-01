@@ -1,8 +1,11 @@
 // =========================================================================
-// VIEW 2: COMPOSE — UNIFIED VISUAL CANVAS STUDIO (js/ui/view-compose.js)
-// Thin ES Module coordinator for SuperSource 1-2, M/E 1-4 USKs & DSK 1-4.
-// Stage rendering & pointer interactions live in ../compose/stage.js;
-// Inspector HTML & event wiring live in ../compose/inspector.js.
+// COMPOSE VISUAL CANVAS STUDIO COORDINATOR (js/ui/view-compose.js)
+// Owner: Compose workspace. Connects M/E/SuperSource/DSK selection to the interactive stage and inspector modules.
+// Exports/entry points: `ViewCompose` (ESM/global) with workspace render, selection, live tick, and cleanup methods.
+// Load: ESM after stage/inspector, renderer, state/engine; requires a 16:9 stage canvas and pointer-capable controls.
+// State/resources: owns transient selected target/workspace UI state; actual layer/DVE/DSK/Box mutations are delegated to engines.
+// Flow: shell selects workspace -> stage renders output/overlays -> inspector or drag emits engine setters -> live renderer patches guides.
+// Troubleshoot: verify selected workspace/target IDs and availability first, then stage/inspector coordinate or reason-specific refresh wiring.
 // =========================================================================
 
 import {

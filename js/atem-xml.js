@@ -1,7 +1,11 @@
 // =========================================================================
-// BLACKMAGIC DESIGN ATEM XML PROTOCOL CODEC (js/atem-xml.js)
-// Official numeric input IDs, macro source strings, HSL color conversion,
-// mask/crop/pattern coordinate mapping, video modes, and Macro Op codecs.
+// BLACKMAGIC ATEM XML PROTOCOL CODEC (js/atem-xml.js)
+// Owner: XML interoperability. Translates ATEM source IDs, macro source names, HSL colors, masks/crops/patterns, and video modes.
+// Exports/entry points: global `AtemXml` codec helpers, consumed by `import.js`, `export.js`, and macro translation.
+// Load: classic global script after state/source definitions; does not perform DOM or network I/O itself.
+// State/resources: reads conversion tables and caller-supplied profile/state values; returned values are applied by import/export modules.
+// Flow: XML import decodes hardware values into state, while XML/macro export encodes internal values to ATEM 1.5 syntax.
+// Troubleshoot: verify the numeric source/video-mode lookup first, then the source type and unit-conversion boundary.
 // =========================================================================
 
 const AtemXml = (() => {

@@ -1,5 +1,11 @@
 // =========================================================================
-// MACRO SNAPSHOT & LIVE RECORD MODAL (js/overlays/macro-modal.js)
+// MACRO SNAPSHOT AND LIVE RECORD MODAL (js/overlays/macro-modal.js)
+// Owner: macro creation dialogs. Selects granular show resources and safe/live snapshot mode, or starts and stops live macro recording.
+// Exports/entry points: ESM `openMacroCreateModal` for snapshot/record modes.
+// Load: ESM after MacroEngine/MacroRecorder and global state/profile; requires overlay context/backdrop and the macro view for follow-up.
+// State/resources: reads profile/state selections and writes a macro through recorder/snapshot APIs; selected resources are modal-local until commit.
+// Flow: choose items/lean mode -> create preview/live ops or record live engine actions -> save selected pool slot -> refresh macro view.
+// Troubleshoot: check slot/profile resource selection first, then lean-mode filtering and recorder active/append mode.
 // =========================================================================
 
 export function openMacroCreateModal(ctx, mode = "snapshot") {
