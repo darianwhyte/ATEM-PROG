@@ -44,6 +44,7 @@
         </div>
     </div>
 
+    <script src="js/remote-access.js"></script>
     <script type="module">
         import { GFX_BASE_CSS, renderCueHtml, resolveCueFields, getBuiltinTemplate, formatClockNow, buildCueTransformCss } from "./js/gfx/templates.js";
 
@@ -56,18 +57,7 @@
         const outFilter = params.get("out") || "program";
         const bgMode = params.get("bg") || "transparent";
         const chFilter = (params.get("ch") || "all").toLowerCase();
-        let authHashToken = "";
-        try {
-            if (location.hash) {
-                const hp = new URLSearchParams(location.hash.replace(/^#/, ""));
-                authHashToken = (hp.get("token") || "").trim();
-                if (authHashToken) {
-                    hp.delete("token");
-                    const rem = hp.toString();
-                    history.replaceState?.(null, "", location.pathname + (location.search || "") + (rem ? `#${rem}` : ""));
-                }
-            }
-        } catch {}
+        let authHashToken = RemoteAccess.consumeAuthFragment(location, history).token;
 
         document.title = `ATEM-PROG GFX · ${outFilter}`;
         document.body.className = `bg-${bgMode}`;
@@ -222,6 +212,18 @@
             const validChannelIds = new Set((gfx.channels || []).map(ch => ch?.id).filter(Boolean));
             const hasOutputs = Array.isArray(gfx.outputs);
             const validOutputIds = hasOutputs ? new Set(gfx.outputs.map(o => o?.id).filter(Boolean)) : null;
+            const isComposedSlot = (slot) => {
+                if (slot?.renderer === "atemMp") return false;
+                const output = (gfx.outputs || []).find(item => item?.id === (slot.outputId || "program"));
+                if (!output || !Array.isArray(output.layers)) return true;
+                const channelId = slot.channelId || slot.id;
+                const cue = (gfx.cues || []).find(item => item?.id === slot.onAirCueId);
+                if (cue) {
+                    const designId = cue.designInstanceId || cue.id;
+                    return output.layers.some(layer => layer && layer.visible !== false && layer.channelId === channelId && layer.designInstanceId === designId);
+                }
+                return output.layers.some(layer => layer && layer.visible !== false && layer.channelId === channelId && layer.renderer !== "atemMp");
+            };
 
             if (outFilter === "all") {
                 Object.values(liveMap).forEach(s => {
@@ -229,6 +231,7 @@
                     const chId = s.channelId || s.id;
                     if (!validChannelIds.has(chId)) return;
                     if (hasOutputs && s.outputId && s.outputId !== "program" && !validOutputIds.has(s.outputId)) return;
+                    if (!isComposedSlot(s)) return;
                     slots.push(s);
                 });
                 return slots;
@@ -237,14 +240,17 @@
                 return slots;
             }
             const outputMeta = (gfx.outputs || []).find(o => o.id === outFilter);
-            const layerOrder = new Map((outputMeta?.layers || []).map(layer => [layer.channelId, layer]));
+            const hasComposition = Array.isArray(outputMeta?.layers);
+            const visibleLayers = hasComposition ? outputMeta.layers.filter(layer => layer.visible !== false) : [];
+            const layerOrder = new Map(visibleLayers.map(layer => [layer.channelId, layer]));
             const channels = [...(gfx.channels || [])].sort((a, b) =>
                 (layerOrder.get(a.id)?.order ?? 999) - (layerOrder.get(b.id)?.order ?? 999)
             );
             channels.forEach(ch => {
-                if (layerOrder.size && layerOrder.get(ch.id)?.visible === false) return;
+                if (hasComposition && !layerOrder.has(ch.id)) return;
                 const key = `${outFilter}:${ch.id}`;
                 const s = liveMap[key];
+                if (s && !isComposedSlot(s)) return;
                 if (s) slots.push(s);
                 else if (outFilter === "program") slots.push({ ...ch, outputId: "program", channelId: ch.id });
                 else slots.push({ outputId: outFilter, channelId: ch.id, onAirCueId: null, state: "off" });

@@ -1215,6 +1215,53 @@ async function runBridgeTests() {
         await syncOutFinished;
         assert.strictEqual(syncOutRes.statusCode, 200, "Client bridge modules under js/bridge are served");
         assert(syncOutRes.body.includes("uploadMediaToAtem"), "Served the requested client bridge module");
+
+        for (const route of ["/remotes", "/remotes/", "/remotes.html"]) {
+            const hubRes = createStaticRes();
+            const hubFinished = new Promise((resolve, reject) => {
+                hubRes.once("finish", resolve);
+                hubRes.once("error", reject);
+            });
+            await handleHttpRequest(createHttpReq(route, "GET", { host: "192.168.1.50:8993" }), hubRes);
+            await hubFinished;
+            assert.strictEqual(hubRes.statusCode, 200, `${route} serves the public Remote Access hub`);
+            assert(hubRes.body.includes("ATEM-PROG Remote Access"), `${route} serves remotes.html`);
+            assert(hubRes.body.includes("/api/auth/session"), `${route} supports LAN token exchange`);
+        }
+
+        const localStatusRes = createRes();
+        await handleHttpRequest(createHttpReq("/api/status", "GET", { host: "127.0.0.1:8993" }), localStatusRes);
+        assert.strictEqual(localStatusRes.statusCode, 200, "Local launcher can inspect bridge status");
+        const localStatus = JSON.parse(localStatusRes.body);
+        const lanToken = localStatus.auth.token;
+        assert(lanToken, "Local status receives the token needed to make device links");
+
+        const lanStatusReq = createHttpReq("/api/status", "GET", { host: "192.168.1.50:8993" });
+        lanStatusReq.socket.remoteAddress = "192.168.1.42";
+        const lanStatusRes = createRes();
+        await handleHttpRequest(lanStatusReq, lanStatusRes);
+        assert.strictEqual(lanStatusRes.statusCode, 401, "Unauthenticated LAN device sees auth prompt status");
+
+        const sessionReq = createHttpReq("/api/auth/session", "POST", {
+            host: "192.168.1.50:8993",
+            "content-type": "application/json"
+        }, { token: lanToken });
+        sessionReq.socket.remoteAddress = "192.168.1.42";
+        const sessionRes = createRes();
+        await handleHttpRequest(sessionReq, sessionRes);
+        assert.strictEqual(sessionRes.statusCode, 200, "LAN token prompt exchanges a valid token");
+        assert(sessionRes.headers["Set-Cookie"].includes("HttpOnly"), "LAN token exchange creates an HttpOnly session cookie");
+        assert(!sessionRes.body.includes(lanToken), "LAN session response does not echo the access token");
+
+        const remoteCookieReq = createHttpReq("/api/status", "GET", {
+            host: "192.168.1.50:8993",
+            cookie: sessionRes.headers["Set-Cookie"].split(";")[0]
+        });
+        remoteCookieReq.socket.remoteAddress = "192.168.1.42";
+        const cookieRes = createRes();
+        await handleHttpRequest(remoteCookieReq, cookieRes);
+        assert.strictEqual(cookieRes.statusCode, 200, "HttpOnly cookie authenticates subsequent LAN status requests");
+        assert(!JSON.parse(cookieRes.body).auth.token, "Authenticated remote status never exposes the LAN token");
     }
 
     console.log("  [PASS] Bridge server commands, scaling, SS batch coalescing, 2-way feedback & audio verified\n");

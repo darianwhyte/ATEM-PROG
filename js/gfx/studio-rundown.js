@@ -47,6 +47,9 @@ export function renderRundownHtml(stateGfx, ctx) {
                 const resolved = GfxEngine.resolveCueFields(cue);
                 const summary = resolved.title || resolved.author || resolved.heading || resolved.label || resolved.teamA || resolved.text || tpl.name;
                 const itemCount = Array.isArray(cue.items) ? cue.items.length : 0;
+                const canTakeStaged = GfxEngine.getFieldGroups(cue).every(group =>
+                    !group.rows.length || GfxEngine.getGroupRowStatus(cue, group.id, group.stagedRowIndex ?? group.appliedRowIndex ?? 0).valid
+                );
 
                 return `
                     <div class="gfx-cue-card ${isSel ? "selected" : ""} ${isOnAir ? "on-air" : ""}" data-gfx-cueid="${esc(cue.id)}">
@@ -60,7 +63,7 @@ export function renderRundownHtml(stateGfx, ctx) {
                         <div class="gfx-cue-sub">${esc(summary)}${itemCount > 0 ? ` · ${cue.activeItemIndex + 1}/${itemCount}` : ""}</div>
                         <div class="field-row" style="justify-content:space-between; margin-top:2px;">
                             <div class="field-row" style="gap:3px;">
-                                <button class="btn btn-xs ${isOnAir ? "btn-pgm solid" : "btn-accent-soft"}" data-gfx-take="${esc(cue.id)}">${isOnAir ? "Update" : "Take"}</button>
+                                <button class="btn btn-xs ${isOnAir ? "btn-pgm solid" : "btn-accent-soft"}" data-gfx-take="${esc(cue.id)}" ${GfxEngine.isCueComposed?.(cue) && canTakeStaged ? "" : "disabled"} title="${!GfxEngine.isCueComposed?.(cue) ? "Add this design to an output composition first" : !canTakeStaged ? "Stage a complete record first" : ""}">${isOnAir ? "Update" : "Take"}</button>
                                 ${isOnAir ? `<button class="btn btn-xs" data-gfx-out="${esc(cue.outputId || "program")}:${esc(cue.channelId)}">Out</button>` : `<button class="btn btn-xs" data-gfx-pvw="${esc(cue.id)}">Pvw</button>`}
                             </div>
                             ${itemCount > 1 ? `

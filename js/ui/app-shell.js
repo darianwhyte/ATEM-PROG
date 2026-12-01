@@ -187,6 +187,9 @@ const AppUI = (() => {
                     <span class="status-dot ${ioDotClass}"></span>
                     <span>${esc(ioText)}</span>
                 </button>
+                <button class="pill-btn" id="btnHdrRemoteAccess" title="Remote Access — link iPads, phones, secondary PCs and GFX displays">
+                    <span>↗</span><span>Link Device</span>
+                </button>
                 ${capSt.active ? `
                     <button class="pill-btn active" id="btnHdrCapture" title="Capture Active — Click to configure USB Video or Ethernet Stills">
                         <span class="status-dot online"></span>
@@ -241,6 +244,7 @@ const AppUI = (() => {
         });
         header.querySelector("#btnHdrProject")?.addEventListener("click", () => { toolsMenuOpen = false; OverlaysUI.openProjectModal(); });
         header.querySelector("#btnHdrLiveIO")?.addEventListener("click", () => { toolsMenuOpen = false; OverlaysUI.openConnectionsDrawer("bridge"); });
+        header.querySelector("#btnHdrRemoteAccess")?.addEventListener("click", () => { toolsMenuOpen = false; OverlaysUI.openConnectionsDrawer("remote"); });
         header.querySelector("#btnHdrCapture")?.addEventListener("click", () => { toolsMenuOpen = false; OverlaysUI.openCaptureDrawer(); });
         header.querySelector("#btnHdrStreamRec")?.addEventListener("click", () => { toolsMenuOpen = false; OverlaysUI.openStreamRecDrawer(); });
         header.querySelector("#btnHdrTools")?.addEventListener("click", (e) => {

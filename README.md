@@ -46,7 +46,7 @@ Simply open **`ATEM-PROG.html`** in Chrome, Edge, Brave, or Safari.
    - *(If an archive has stripped executable permissions, run `chmod +x "ATEM-PROG.app/Contents/MacOS/ATEM-PROG" "Launch-ATEM-PROG.command"` once.)*
 
 ### iPad / Phone Touch Remote
-While the Launcher is running, open the **Touch Remote** LAN URL shown in the Launcher (e.g. `http://192.168.1.50:8993/remote.html`) on any tablet or phone on the same Wi-Fi/LAN.
+While the Launcher is running, open the **Remote Access** URL shown in the Launcher (e.g. `http://192.168.1.50:8993/remotes`) on any tablet or phone on the same Wi-Fi/LAN. Enter the LAN token when prompted, then use the hub to open Main Studio, the Touch Remote, or configured GFX outputs with one-click Open, Copy and offline QR controls.
 
 ---
 

@@ -1146,6 +1146,9 @@ export function renderBlockHtml(blockKey, fallbackMeWs, ctx) {
                     const items = Array.isArray(cue.items) ? cue.items : [];
                     const timer = g.timers?.[cue.id] || null;
                     const hasMsgBtn = !!timer && (!!timer.messageVisible || !!String(timer.message || "").trim());
+                    const canTakeStaged = (gfxEng?.getFieldGroups?.(cue) || []).every(group =>
+                        !group.rows?.length || gfxEng?.getGroupRowStatus?.(cue, group.id, group.stagedRowIndex ?? group.appliedRowIndex ?? 0)?.valid !== false
+                    );
                     return `
                         <div style="padding:7px 9px; border-radius:7px; background:var(--bg-elevated); border:1px solid ${isOnAir ? "var(--pgm-border)" : "var(--border)"}; display:flex; flex-direction:column; gap:5px;">
                             <div class="field-row" style="justify-content:space-between; gap:4px; min-width:0;">
@@ -1170,7 +1173,7 @@ export function renderBlockHtml(blockKey, fallbackMeWs, ctx) {
                             ` : ""}
                             <div class="field-row" style="justify-content:space-between; gap:4px;">
                                 <div class="field-row" style="gap:3px; flex:1;">
-                                    <button type="button" class="btn btn-xs ${isOnAir ? "btn-pgm solid" : "btn-accent-soft"}" data-sw-gfx-take="${esc(cue.id)}" style="flex:1;">${isOnAir ? "Update" : "Take"}</button>
+                                    <button type="button" class="btn btn-xs ${isOnAir ? "btn-pgm solid" : "btn-accent-soft"}" data-sw-gfx-take="${esc(cue.id)}" style="flex:1;" ${gfxEng?.isCueComposed?.(cue) !== false && canTakeStaged ? "" : "disabled"}>${isOnAir ? "Update" : "Take"}</button>
                                     ${isOnAir ? `<button type="button" class="btn btn-xs" data-sw-gfx-cueout="${esc(outId)}:${esc(chId)}">Out</button>` : ""}
                                 </div>
                                 ${items.length > 1 ? `

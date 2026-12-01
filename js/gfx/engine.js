@@ -102,7 +102,9 @@ function ensureGfxState() {
     if (!Array.isArray(state.gfx.cues)) state.gfx.cues = [];
     const defaultOutId = state.gfx.outputs[0]?.id || "program";
     state.gfx.cues.forEach(c => {
-        if (c && !c.outputId) c.outputId = defaultOutId;
+        if (!c) return;
+        if (!state.gfx.outputs.some(output => output.id === c.outputId)) c.outputId = defaultOutId;
+        if (!state.gfx.channels.some(channel => channel.id === c.channelId)) c.channelId = state.gfx.channels[0]?.id || "main";
         normalizeDesignInstance(c);
     });
     if (!Array.isArray(state.gfx.customTemplates)) state.gfx.customTemplates = [];
@@ -146,7 +148,10 @@ function normalizeOutputCompositions(gfx) {
                     order: Number.isFinite(existing?.order) ? existing.order : idx
                 };
                 });
-            output.layers = migrated;
+            output.layers = migrated.filter(layer => {
+                const cue = gfx.cues.find(item => (item.designInstanceId || item.id) === layer?.designInstanceId);
+                return !!cue && (cue.outputId || gfx.outputs[0]?.id) === output.id;
+            });
             output._compositionInitialized = true;
             output.layers.sort((a, b) => Number(a.order) - Number(b.order));
             output.layers.forEach((layer, index) => {
@@ -168,7 +173,10 @@ function normalizeFieldGroup(cue, rawGroup, index = 0) {
         || getBuiltinTemplate(cue.templateId)
         || { listFields: [], listLabel: "Records" };
     const fields = Array.isArray(rawGroup?.fields) && rawGroup.fields.length
-        ? rawGroup.fields.map(fd => typeof fd === "string" ? { key: fd, label: fd } : { ...fd })
+        ? rawGroup.fields.map(fd => {
+            const raw = typeof fd === "string" ? { key: fd, label: fd } : { ...fd };
+            return { ...(tpl.fields || []).find(field => field.key === raw.key), ...raw };
+        })
         : (tpl.listFields || []).map(fd => ({ ...fd }));
     const rows = Array.isArray(rawGroup?.rows)
         ? rawGroup.rows
@@ -202,10 +210,16 @@ function normalizeDesignInstance(cue) {
     cue.fields ??= {};
     cue.fieldBindings ??= {};
     cue.fieldRuntime ??= {};
+    const tpl = (state.gfx?.customTemplates || []).find(t => t.id === cue.templateId);
+    if (tpl?.fields) {
+        tpl.fields.forEach(field => {
+            if (cue.fieldRuntime[field.key] === undefined) cue.fieldRuntime[field.key] = field.runtime === true;
+        });
+    }
     cue.items = Array.isArray(cue.items) ? cue.items : [];
     const rawGroups = Array.isArray(cue.fieldGroups) ? cue.fieldGroups : [];
     cue.fieldGroups = rawGroups.length
-        ? rawGroups.map((group, idx) => normalizeFieldGroup(cue, group, idx))
+        ? rawGroups.map((group, idx) => Object.assign(group && typeof group === "object" ? group : {}, normalizeFieldGroup(cue, group, idx)))
         : [normalizeFieldGroup(cue, null, 0)];
     // Preserve the existing Data List API while allowing additional independent
     // linked tables. The primary group owns the legacy cue.items array.
@@ -299,6 +313,7 @@ function getCueCapabilities(cueOrId) {
     if (Object.values(cue.fieldBindings || {}).some(Boolean)) reasons.push("data-binding");
     if (Object.values(cue.fields || {}).some(v => /\{\{\s*feed\./.test(String(v || "")))) reasons.push("data-feed");
     if (groups.some(group => group.source?.type !== "static" && group.rows?.length)) reasons.push("dynamic-rows");
+    if (tpl?.fields?.some(field => field.runtime === true)) reasons.push("dynamic-fields");
     if (!canPrebakeCue(cue, tpl).allowed && !reasons.length) reasons.push("dynamic-template");
     const dynamic = reasons.length > 0;
     return { dynamic, browserOnly: dynamic, prerenderedMp: !dynamic, reasons: [...new Set(reasons)] };
@@ -310,7 +325,8 @@ function getGroupRowStatus(cueOrId, groupId, rowIndex) {
     const group = groups.find(g => g.id === groupId) || null;
     const row = group?.rows?.[rowIndex];
     if (!group || !row) return { valid: false, hidden: false, reason: "Record not found" };
-    const missing = group.requiredFields.filter(key => String(row[key] ?? "").trim() === "");
+    const activeKeys = new Set(group.fields.filter(field => field.runtime !== false).map(field => field.key));
+    const missing = group.requiredFields.filter(key => activeKeys.has(key) && String(row[key] ?? "").trim() === "");
     return missing.length
         ? { valid: false, hidden: true, reason: `Required field${missing.length > 1 ? "s" : ""}: ${missing.join(", ")}` }
         : { valid: true, hidden: false, reason: "" };
@@ -382,9 +398,38 @@ function getEffectiveRenderer(cueOrId, requestedMode = null) {
     const cue = typeof cueOrId === "string" ? getCue(cueOrId) : cueOrId;
     const output = getOutput(cue?.outputId);
     const layer = output?.layers?.find(item => item.designInstanceId === (cue?.designInstanceId || cue?.id));
-    const requested = requestedMode || (layer?._rendererExplicit ? layer.renderer : null) || ensureGfxState().channels.find(ch => ch.id === cue?.channelId)?.renderer || output?.renderer || getOutputMode();
+    const channel = ensureGfxState().channels.find(ch => ch.id === cue?.channelId);
+    const requested = requestedMode
+        || (layer?._rendererExplicit ? layer.renderer : null)
+        || (channel?._rendererExplicit ? channel.renderer : null)
+        || (output?._rendererExplicit ? output.renderer : null)
+        || channel?.renderer
+        || output?.renderer
+        || getOutputMode();
     const caps = getCueCapabilities(cue);
     return caps.browserOnly && requested === "atemMp" ? "webpage" : (requested === "atemMp" ? "atemMp" : "webpage");
+}
+
+function isCueComposed(cue) {
+    if (!cue) return false;
+    const output = getOutputComposition(cue.outputId);
+    return !!output?.layers?.some(layer => layer.designInstanceId === (cue.designInstanceId || cue.id));
+}
+
+function canTakeCue(cue) {
+    if (!isCueComposed(cue)) return false;
+    return getFieldGroups(cue).every(group =>
+        !group.rows.length || getGroupRowStatus(cue, group.id, group.stagedRowIndex ?? group.appliedRowIndex ?? 0).valid
+    );
+}
+
+function cueUsesWebpage(cue) {
+    return !!cue && getEffectiveRenderer(cue) === "webpage";
+}
+
+function slotUsesWebpage(slot, cue = getCue(slot?.onAirCueId)) {
+    if (slot?.renderer === "webpage" || slot?.renderer === "atemMp") return slot.renderer === "webpage";
+    return slot?.state === "on" && !cue ? true : cueUsesWebpage(cue);
 }
 
 function buildControlPayload(action, cueOrId, payload = {}) {
@@ -487,7 +532,9 @@ function addOutput(name = "", opts = {}) {
         keyInput: opts.keyInput || "",
         autoKeyTarget: opts.autoKeyTarget || "none",
         renderer: opts.renderer === "atemMp" ? "atemMp" : "webpage",
-        layers: []
+        _rendererExplicit: true,
+        layers: [],
+        _compositionInitialized: true
     };
     g.outputs.push(outObj);
     notify({ reason: "gfxOutputTarget", broadcast: true });
@@ -498,6 +545,16 @@ function updateOutputTarget(outputId, patch = {}) {
     const out = getOutput(outputId);
     if (!out) return null;
     Object.assign(out, patch);
+    if (patch.renderer === "webpage" || patch.renderer === "atemMp") {
+        out.renderer = patch.renderer;
+        out._rendererExplicit = true;
+        (out.layers || []).forEach(layer => {
+            const cue = getCue(layer.designInstanceId);
+            if (!layer._rendererExplicit) {
+                layer.renderer = cue && getCueCapabilities(cue).browserOnly ? "webpage" : patch.renderer;
+            }
+        });
+    }
     notify({ reason: "gfxOutputTarget", broadcast: true });
     return out;
 }
@@ -514,8 +571,40 @@ function addOutputLayer(outputId, designInstanceId, opts = {}) {
     const cue = getCue(designInstanceId);
     if (!output || !cue) return null;
     normalizeOutputCompositions(ensureGfxState());
+    const previousOutputId = cue.outputId;
+    const previousChannelId = cue.channelId;
+    let displacedLive = false;
+    ensureGfxState().outputs.forEach(other => {
+        if (other.id === output.id) return;
+        const index = other.layers.findIndex(item => item.designInstanceId === cue.designInstanceId);
+        if (index >= 0) {
+            const oldSlot = getSlot(other.id, cue.channelId);
+            if (oldSlot.onAirCueId === cue.id) {
+                const oldUsedWebpage = slotUsesWebpage(oldSlot, cue);
+                clearAutoOut(getSlotKey(other.id, cue.channelId));
+                oldSlot.onAirCueId = null;
+                oldSlot.state = "off";
+                oldSlot.revision = (oldSlot.revision || 0) + 1;
+                syncLegacyChannelMirror(oldSlot);
+                if (oldUsedWebpage) syncOutputAtemTarget(other, false, cue.channelId);
+                else if (!Object.values(ensureGfxState().liveSlots).some(slot => slot?.state === "on" && slot?.onAirCueId)) clearPathA(ensureGfxState().output);
+                displacedLive = true;
+            }
+            other.layers.splice(index, 1);
+            other.layers.forEach((item, order) => { item.order = order; });
+        }
+    });
     let layer = output.layers.find(item => item.designInstanceId === cue.designInstanceId);
-    if (layer) return layer;
+    if (layer) {
+        if (opts.channelId && layer.channelId !== opts.channelId) {
+            layer.channelId = opts.channelId;
+            cue.channelId = opts.channelId;
+        }
+        cue.outputId = output.id;
+        if (displacedLive) notify({ reason: "gfxOutputComposition", broadcast: true });
+        else if (previousOutputId !== cue.outputId || previousChannelId !== cue.channelId) notify({ reason: "gfxOutputComposition", broadcast: true });
+        return layer;
+    }
     layer = {
         ...normalizeOutputLayer(output, cue, output.layers.length),
         channelId: opts.channelId || cue.channelId || "main",
@@ -536,6 +625,18 @@ function updateOutputLayer(outputId, layerId, patch = {}) {
     const cue = getCue(layer.designInstanceId);
     if (patch.visible !== undefined) layer.visible = !!patch.visible;
     if (patch.channelId) {
+        const previousChannelId = layer.channelId;
+        const previousSlot = getSlot(output.id, previousChannelId);
+        const previousCueWasWebpage = slotUsesWebpage(previousSlot, cue);
+        if (previousSlot?.onAirCueId === cue?.id && previousChannelId !== patch.channelId) {
+            clearAutoOut(getSlotKey(output.id, previousChannelId));
+            previousSlot.onAirCueId = null;
+            previousSlot.state = "off";
+            previousSlot.revision = (previousSlot.revision || 0) + 1;
+            syncLegacyChannelMirror(previousSlot);
+            if (previousCueWasWebpage) syncOutputAtemTarget(output, false, previousChannelId);
+            else if (!Object.values(ensureGfxState().liveSlots).some(slot => slot?.state === "on" && slot?.onAirCueId)) clearPathA(ensureGfxState().output);
+        }
         layer.channelId = String(patch.channelId);
         if (cue) cue.channelId = layer.channelId;
     }
@@ -566,6 +667,18 @@ function removeOutputLayer(outputId, layerId) {
     if (!output) return false;
     const index = output.layers.findIndex(layer => layer.id === layerId);
     if (index < 0) return false;
+    const cue = getCue(output.layers[index].designInstanceId);
+    const slot = cue ? getSlot(output.id, output.layers[index].channelId) : null;
+    if (slot?.onAirCueId === cue?.id) {
+        const usedWebpage = slotUsesWebpage(slot, cue);
+        clearAutoOut(getSlotKey(slot.outputId, slot.channelId));
+        slot.onAirCueId = null;
+        slot.state = "off";
+        slot.revision = (slot.revision || 0) + 1;
+        syncLegacyChannelMirror(slot);
+        if (usedWebpage) syncOutputAtemTarget(output, false, slot.channelId);
+        else if (!Object.values(ensureGfxState().liveSlots).some(item => item?.state === "on" && item?.onAirCueId)) clearPathA(ensureGfxState().output);
+    }
     output.layers.splice(index, 1);
     output.layers.forEach((item, order) => { item.order = order; });
     notify({ reason: "gfxOutputComposition", broadcast: true });
@@ -596,13 +709,36 @@ function deleteOutput(outputId) {
     if (g.outputs.length <= 1) return false;
     const idx = g.outputs.findIndex(o => o.id === outputId);
     if (idx < 0) return false;
-    g.outputs.splice(idx, 1);
-    const fallbackId = g.outputs[0].id;
-    g.cues.forEach(c => {
-        if (c.outputId === outputId) c.outputId = fallbackId;
+    const removed = g.outputs[idx];
+    let removedWebpage = false;
+    let removedMediaPool = false;
+    g.channels.forEach(ch => {
+        const slot = getSlot(removed.id, ch.id);
+        const cue = getCue(slot.onAirCueId);
+        if (slot.state === "on" && slot.onAirCueId) {
+            if (slotUsesWebpage(slot, cue)) removedWebpage = true;
+            else removedMediaPool = true;
+        }
+        clearAutoOut(getSlotKey(removed.id, ch.id));
+        slot.state = "off";
+        slot.onAirCueId = null;
+        slot.revision = (slot.revision || 0) + 1;
+        syncLegacyChannelMirror(slot);
     });
+    if (removedWebpage) g.channels.forEach(ch => syncOutputAtemTarget(removed, false, ch.id));
+    if (removedMediaPool && !Object.values(g.liveSlots).some(slot => slot?.state === "on" && slot?.onAirCueId)) clearPathA(g.output);
     Object.keys(g.liveSlots).forEach(k => {
         if (k.startsWith(`${outputId}:`)) delete g.liveSlots[k];
+    });
+    g.outputs.splice(idx, 1);
+    const fallbackId = g.outputs[0].id;
+    const fallback = g.outputs[0];
+    g.cues.forEach(c => {
+        if (c.outputId !== outputId) return;
+        c.outputId = fallbackId;
+        if (!fallback.layers.some(layer => layer.designInstanceId === (c.designInstanceId || c.id))) {
+            fallback.layers.push(normalizeOutputLayer(fallback, c, fallback.layers.length));
+        }
     });
     notify({ reason: "gfxOutputTarget", broadcast: true });
     return true;
@@ -694,6 +830,7 @@ function addCue(templateId = "lower-third-clean", opts = {}) {
         fields: { ...(tpl.defaults || {}), ...(opts.fields || {}) },
         fieldBindings: { ...(opts.fieldBindings || {}) },
         overrides: { ...(opts.overrides || {}) },
+        fieldRuntime: Object.fromEntries((tpl.fields || []).map(field => [field.key, field.runtime === true])),
         items: Array.isArray(opts.items) ? opts.items.map(i => ({ ...i })) : [],
         activeItemIndex: 0,
         bakedSlotId: null
@@ -702,6 +839,12 @@ function addCue(templateId = "lower-third-clean", opts = {}) {
     if (tpl.hasTimer) {
         const dur = parseDurationToSec(cue.fields.durationSec ?? 300) || 300;
         g.timers[id] = { mode: "countdown", durationSec: dur, remainingSec: dur, running: false, startedAt: null };
+    }
+    normalizeDesignInstance(cue);
+    const output = getOutput(cue.outputId);
+    normalizeOutputCompositions(g);
+    if (output && !output.layers.some(layer => layer.designInstanceId === cue.designInstanceId)) {
+        output.layers.push(normalizeOutputLayer(output, cue, output.layers.length));
     }
     notify({ reason: "gfxCueAdd" });
     return cue;
@@ -712,13 +855,18 @@ function updateCue(cueId, patch = {}) {
     if (!cue) return null;
     const prevOut = cue.outputId || "program";
     const prevCh = cue.channelId || "main";
+    const g = ensureGfxState();
+    const prevSlot = getSlot(prevOut, prevCh);
+    const prevWasWebpage = slotUsesWebpage(prevSlot, cue);
+    const oldLayer = getOutput(prevOut)?.layers?.find(layer => layer.designInstanceId === (cue.designInstanceId || cue.id));
     Object.assign(cue, patch);
+    if (!g.outputs.some(output => output.id === cue.outputId)) cue.outputId = prevOut;
+    if (!g.channels.some(channel => channel.id === cue.channelId)) cue.channelId = prevCh;
     cue.bakedSlotId = null;
 
     // Clear previous live slot if cue moved to another output or channel
     let wasClearedLive = false;
     if (prevOut !== cue.outputId || prevCh !== cue.channelId) {
-        const prevSlot = getSlot(prevOut, prevCh);
         if (prevSlot.onAirCueId === cueId) {
             wasClearedLive = true;
             clearAutoOut(getSlotKey(prevOut, prevCh));
@@ -726,10 +874,25 @@ function updateCue(cueId, patch = {}) {
             prevSlot.state = "off";
             prevSlot.revision = (prevSlot.revision || 0) + 1;
             syncLegacyChannelMirror(prevSlot);
-            if (getOutputMode() === "webpage") {
-                syncOutputAtemTarget(getOutput(prevOut), false, cue.channelId);
-            }
+            if (prevWasWebpage) {
+                syncOutputAtemTarget(getOutput(prevOut), false, prevCh);
+            } else if (!Object.values(g.liveSlots).some(slot => slot?.state === "on" && slot?.onAirCueId)) clearPathA(g.output);
         }
+        g.outputs.forEach(output => {
+            if (output.id !== cue.outputId) {
+                output.layers = (output.layers || []).filter(layer => layer.designInstanceId !== (cue.designInstanceId || cue.id));
+            }
+        });
+        const targetOutput = getOutput(cue.outputId);
+        let targetLayer = targetOutput?.layers?.find(layer => layer.designInstanceId === (cue.designInstanceId || cue.id));
+        if (!targetLayer && targetOutput && patch.outputId !== undefined) {
+            targetLayer = { ...normalizeOutputLayer(targetOutput, cue, targetOutput.layers.length), ...(oldLayer || {}) };
+            targetLayer.channelId = cue.channelId;
+            targetLayer.order = targetOutput.layers.length;
+            targetLayer.designInstanceId = cue.designInstanceId || cue.id;
+            targetOutput.layers.push(targetLayer);
+        }
+        if (targetLayer) targetLayer.channelId = cue.channelId;
     }
 
     const slot = getSlot(cue.outputId, cue.channelId);
@@ -744,7 +907,7 @@ function updateCue(cueId, patch = {}) {
         : (cue.updateMode || "partial");
     notify({
         reason: "gfxCueUpdate",
-        broadcast: isLive || wasClearedLive,
+        broadcast: (isLive && cueUsesWebpage(cue)) || wasClearedLive,
         updateHint: isLive ? { outputId: cue.outputId, channelId: cue.channelId, mode: hintMode } : null
     });
     return cue;
@@ -754,17 +917,35 @@ function deleteCue(cueId) {
     const g = ensureGfxState();
     const idx = g.cues.findIndex(c => c.id === cueId);
     if (idx < 0) return false;
+    const removedCue = g.cues[idx];
+    let removedWebpage = false;
+    let removedMediaPool = false;
     g.outputs.forEach(o => {
         g.channels.forEach(ch => {
             const slot = getSlot(o.id, ch.id);
-            if (slot.onAirCueId === cueId) { slot.onAirCueId = null; slot.state = "off"; }
+            if (slot.onAirCueId === cueId) {
+                if (slotUsesWebpage(slot, removedCue)) removedWebpage = true;
+                else removedMediaPool = true;
+                clearAutoOut(getSlotKey(o.id, ch.id));
+                slot.onAirCueId = null;
+                slot.state = "off";
+                slot.revision = (slot.revision || 0) + 1;
+            }
             if (slot.previewCueId === cueId) slot.previewCueId = null;
             syncLegacyChannelMirror(slot);
         });
     });
+    if (removedWebpage) {
+        g.outputs.forEach(output => g.channels.forEach(channel => syncOutputAtemTarget(output, false, channel.id)));
+    }
+    if (removedMediaPool && !Object.values(g.liveSlots).some(slot => slot?.state === "on" && slot?.onAirCueId)) clearPathA(g.output);
     delete g.timers[cueId];
+    g.outputs.forEach(output => {
+        output.layers = (output.layers || []).filter(layer => layer.designInstanceId !== (g.cues[idx].designInstanceId || cueId));
+        output.layers.forEach((layer, order) => { layer.order = order; });
+    });
     g.cues.splice(idx, 1);
-    notify({ reason: "gfxCueDelete" });
+    notify({ reason: "gfxCueDelete", broadcast: removedWebpage || removedMediaPool });
     return true;
 }
 
@@ -832,6 +1013,11 @@ function deleteCueItem(cueId, itemIdx) {
     if (!cue || !Array.isArray(cue.items) || itemIdx < 0 || itemIdx >= cue.items.length) return false;
     cue.items.splice(itemIdx, 1);
     if (cue.activeItemIndex >= cue.items.length) cue.activeItemIndex = Math.max(0, cue.items.length - 1);
+    const primary = getFieldGroups(cue)[0];
+    if (primary) {
+        primary.stagedRowIndex = primary.rows.length ? Math.max(0, Math.min(primary.stagedRowIndex, primary.rows.length - 1)) : 0;
+        primary.appliedRowIndex = primary.rows.length ? Math.max(0, Math.min(primary.appliedRowIndex, primary.rows.length - 1)) : 0;
+    }
     const slot = getSlot(cue.outputId, cue.channelId);
     const isLive = slot?.state === "on" && slot?.onAirCueId === cueId && (cue.templateId === "ticker-crawl" || cue.activeItemIndex === itemIdx);
     const mode = cue.templateId === "ticker-crawl" ? "rerender" : (cue.updateMode || "partial");
@@ -933,6 +1119,11 @@ async function selectCueItem(cueId, itemIdx, { takeIfLive = true } = {}) {
     if (!cue || !Array.isArray(cue.items) || !cue.items.length) return false;
     const clamped = ((itemIdx % cue.items.length) + cue.items.length) % cue.items.length;
     cue.activeItemIndex = clamped;
+    const primary = getFieldGroups(cue)[0];
+    if (primary) {
+        primary.appliedRowIndex = clamped;
+        if (takeIfLive) primary.stagedRowIndex = clamped;
+    }
     syncTimerFromRowIfNeeded(cue, cue.items[clamped]);
 
     const slot = getSlot(cue.outputId, cue.channelId);
@@ -947,7 +1138,15 @@ async function selectCueItem(cueId, itemIdx, { takeIfLive = true } = {}) {
 function stepCueItem(cueId, delta = 1, opts = { takeIfLive: true }) {
     const cue = getCue(cueId);
     if (!cue || !Array.isArray(cue.items) || !cue.items.length) return false;
-    return selectCueItem(cueId, (cue.activeItemIndex || 0) + delta, opts);
+    const group = getFieldGroups(cue)[0];
+    const direction = Number(delta) < 0 ? -1 : 1;
+    let target = (cue.activeItemIndex || 0) + direction;
+    for (let offset = 1; offset <= cue.items.length; offset++) {
+        const idx = ((target % cue.items.length) + cue.items.length) % cue.items.length;
+        if (!group || getGroupRowStatus(cue, group.id, idx).valid) return selectCueItem(cueId, idx, opts);
+        target += direction;
+    }
+    return false;
 }
 
 function getNextValidRowIndex(cue, group, fromIndex) {
@@ -989,7 +1188,7 @@ function applyStagedRows(cue, { advance = true } = {}) {
         const rowIndex = group.stagedRowIndex ?? 0;
         const row = group.rows[rowIndex];
         const patch = {};
-        group.fields.forEach(fd => {
+        group.fields.filter(fd => fd.runtime !== false).forEach(fd => {
             const key = fd.key;
             const val = row?.[key];
             if (val === undefined || String(val ?? "").trim() !== "") patch[key] = val;
@@ -1011,7 +1210,7 @@ function getStagedCueFields(cueOrId) {
     getFieldGroups(cue).forEach(group => {
         const row = group.rows?.[group.stagedRowIndex ?? 0];
         if (!row) return;
-        group.fields.forEach(fd => {
+        group.fields.filter(fd => fd.runtime !== false).forEach(fd => {
             const val = row[fd.key];
             if (val !== undefined && (String(val ?? "").trim() !== "" || group.optionalBlankMode === "blank")) {
                 fields[fd.key] = val;
@@ -1044,6 +1243,7 @@ async function takeCue(cueId, opts = {}) {
     const g = ensureGfxState();
     const cue = getCue(cueId);
     if (!cue) return false;
+    if (!isCueComposed(cue) || (opts.applyStaged !== false && !canTakeCue(cue))) return false;
     const tpl = getTemplate(cue.templateId);
     const outObj = getOutput(cue.outputId);
     const slot = getSlot(outObj.id, cue.channelId);
@@ -1076,6 +1276,7 @@ async function takeCue(cueId, opts = {}) {
     const mode = opts.modeOverride || (opts.pathOverride === "mediaPool" ? "atemMp" : getEffectiveRenderer(cue));
     const useAtemMp = mode === "atemMp";
     const useWebpage = mode === "webpage";
+    slot.renderer = useAtemMp ? "atemMp" : "webpage";
 
     notify({
         reason: "gfxTake",
@@ -1103,19 +1304,20 @@ function outSlot(outputId, channelId) {
     const outObj = getOutput(outputId);
     const slot = getSlot(outObj?.id || "program", channelId);
     if (!slot) return false;
+    const liveCue = getCue(slot.onAirCueId);
+    const usedWebpage = slotUsesWebpage(slot, liveCue);
     clearAutoOut(getSlotKey(slot.outputId, slot.channelId));
     slot.state = "off";
     slot.onAirCueId = null;
     slot.revision = (slot.revision || 0) + 1;
     syncLegacyChannelMirror(slot);
 
-    const mode = getOutputMode();
     notify({
         reason: "gfxOut",
-        broadcast: mode === "webpage",
+        broadcast: usedWebpage,
         updateHint: { outputId: slot.outputId, channelId: slot.channelId, mode: "full" }
     });
-    if (mode === "webpage") {
+    if (usedWebpage) {
         syncOutputAtemTarget(outObj, false, channelId);
     } else {
         const anyStillOn = Object.values(g.liveSlots || {}).some(s => s?.state === "on" && s.onAirCueId);
@@ -1132,32 +1334,43 @@ function outOutput(outputId) {
     const g = ensureGfxState();
     const outObj = getOutput(outputId);
     if (!outObj) return false;
+    let anyWebpage = false;
+    let anyMediaPool = false;
     g.channels.forEach(ch => {
         const slot = getSlot(outObj.id, ch.id);
+        const liveCue = getCue(slot.onAirCueId);
+        if (liveCue) {
+            if (slotUsesWebpage(slot, liveCue)) anyWebpage = true;
+            else anyMediaPool = true;
+        }
         clearAutoOut(getSlotKey(outObj.id, ch.id));
         slot.state = "off";
         slot.onAirCueId = null;
         slot.revision = (slot.revision || 0) + 1;
         syncLegacyChannelMirror(slot);
     });
-    const mode = getOutputMode();
     notify({
         reason: "gfxOut",
-        broadcast: mode === "webpage",
+        broadcast: anyWebpage,
         updateHint: { outputId: outObj.id, mode: "full" }
     });
-    if (mode === "webpage") {
-        g.channels.forEach(ch => syncOutputAtemTarget(outObj, false, ch.id));
-    }
-    else clearPathA(g.output);
+    if (anyWebpage) g.channels.forEach(ch => syncOutputAtemTarget(outObj, false, ch.id));
+    if (anyMediaPool) clearPathA(g.output);
     return true;
 }
 
 function outAll() {
     const g = ensureGfxState();
+    let anyWebpage = false;
+    let anyMediaPool = false;
     g.outputs.forEach(outObj => {
         g.channels.forEach(ch => {
             const slot = getSlot(outObj.id, ch.id);
+            const liveCue = getCue(slot.onAirCueId);
+            if (liveCue) {
+                if (slotUsesWebpage(slot, liveCue)) anyWebpage = true;
+                else anyMediaPool = true;
+            }
             clearAutoOut(getSlotKey(outObj.id, ch.id));
             slot.state = "off";
             slot.onAirCueId = null;
@@ -1165,13 +1378,11 @@ function outAll() {
             syncLegacyChannelMirror(slot);
         });
     });
-    const mode = getOutputMode();
-    notify({ reason: "gfxOutAll", broadcast: mode === "webpage" });
-    if (mode === "webpage") {
+    notify({ reason: "gfxOutAll", broadcast: anyWebpage });
+    if (anyWebpage) {
         g.outputs.forEach(outObj => g.channels.forEach(ch => syncOutputAtemTarget(outObj, false, ch.id)));
-    } else {
-        clearPathA(g.output);
     }
+    if (anyMediaPool) clearPathA(g.output);
     return true;
 }
 
@@ -1208,7 +1419,7 @@ function setCueField(cueId, key, val) {
 
     notify({
         reason: "gfxField",
-        broadcast: isLive && getOutputMode() === "webpage",
+        broadcast: isLive && cueUsesWebpage(cue),
         updateHint: isLive ? { outputId: slot.outputId, channelId: slot.channelId, mode } : null
     });
     return true;
@@ -1225,7 +1436,7 @@ function setCueFieldBinding(cueId, fieldKey, jsonPath) {
     const isLive = slot?.state === "on" && slot.onAirCueId === cueId;
     notify({
         reason: "gfxBinding",
-        broadcast: isLive && getOutputMode() === "webpage",
+        broadcast: isLive && cueUsesWebpage(cue),
         updateHint: isLive ? { outputId: slot.outputId, channelId: slot.channelId, mode: "partial" } : null
     });
     return true;
@@ -1260,7 +1471,7 @@ function setCueTransform(cueId, patch = {}) {
     const isLive = slot?.state === "on" && slot.onAirCueId === cueId;
     notify({
         reason: "gfxTransform",
-        broadcast: isLive && getOutputMode() === "webpage",
+        broadcast: isLive && cueUsesWebpage(cue),
         updateHint: isLive ? { outputId: slot.outputId, channelId: slot.channelId, mode: "partial" } : null
     });
     return next;
@@ -1310,6 +1521,29 @@ function addCustomTemplate(opts = {}) {
     return tpl;
 }
 
+function duplicateTemplateAsCustom(templateId, opts = {}) {
+    const source = getTemplate(templateId);
+    if (!source) return null;
+    if (source.kind === "visual" || source.kind === "html") {
+        const copy = JSON.parse(JSON.stringify(source));
+        delete copy.id;
+        copy.name = `${source.name || "Design"} Copy`;
+        return addCustomTemplate(copy);
+    }
+    const fields = Object.fromEntries((source.fields || []).map(fd => [fd.key, `{{${fd.key}}}`]));
+    const html = source.render ? source.render({ ...(source.defaults || {}), ...fields }, ensureGfxState().theme, {}) : "";
+    return addCustomTemplate({
+        kind: "html",
+        name: `${source.name || "Built-in"} Copy`,
+        html,
+        css: "",
+        defaults: { ...(source.defaults || {}) },
+        defaultChannel: source.defaultChannel || "main",
+        defaultAnimIn: source.defaultAnimIn || "fade",
+        defaultAnimOut: source.defaultAnimOut || "fade"
+    });
+}
+
 function updateCustomTemplate(tplId, patch = {}) {
     const g = ensureGfxState();
     const tpl = g.customTemplates.find(t => t.id === tplId);
@@ -1321,6 +1555,15 @@ function updateCustomTemplate(tplId, patch = {}) {
     tpl.defaults = { ...meta.defaults, ...(patch.defaults || {}) };
     tpl.listFields = meta.listFields;
     tpl.hasTimer = !!meta.hasTimer;
+    g.cues.filter(cue => cue.templateId === tplId).forEach(cue => {
+        cue.fieldRuntime = Object.fromEntries((tpl.fields || []).map(field => [field.key, field.runtime === true]));
+        if (tpl.hasTimer && !g.timers[cue.id]) {
+            const dur = parseDurationToSec(cue.fields?.durationSec ?? tpl.defaults?.durationSec ?? 300) || 300;
+            g.timers[cue.id] = { mode: "countdown", durationSec: dur, remainingSec: dur, running: false, startedAt: null };
+        } else if (!tpl.hasTimer) {
+            delete g.timers[cue.id];
+        }
+    });
     const anyLiveUsing = Object.values(g.liveSlots || {}).some(s => {
         if (!s || s.state !== "on" || !s.onAirCueId) return false;
         return getCue(s.onAirCueId)?.templateId === tplId;
@@ -1339,14 +1582,8 @@ function convertCustomTemplateToHtml(tplId) {
     if (!tpl) return null;
     if (tpl.kind !== "html") {
         const { html, css } = convertVisualTemplateToHtml(tpl);
-        tpl.kind = "html";
-        tpl.html = html;
-        tpl.css = css;
-        tpl.badge = "HTML/CSS";
-        const meta = extractTemplateFields(tpl);
-        tpl.hasTimer = !!meta.hasTimer;
+        updateCustomTemplate(tplId, { kind: "html", html, css });
     }
-    notify({ reason: "gfxCustomTpl", broadcast: false });
     return tpl;
 }
 
@@ -1354,6 +1591,7 @@ function deleteCustomTemplate(tplId) {
     const g = ensureGfxState();
     const idx = g.customTemplates.findIndex(t => t.id === tplId);
     if (idx < 0) return false;
+    if (g.cues.some(cue => cue.templateId === tplId)) return false;
     g.customTemplates.splice(idx, 1);
     notify({ reason: "gfxCustomTpl", broadcast: false });
     return true;
@@ -1727,7 +1965,9 @@ function _ensureTickLoop() {
             if (nextCount >= Number(cue.cycleSec)) {
                 _cycleCounters.set(cue.id, 0);
                 cue.activeItemIndex = ((cue.activeItemIndex || 0) + 1) % cue.items.length;
-                broadcastGfxState(getSnapshot({ outputId: s.outputId, channelId: s.channelId, mode: "partial" }));
+                if (cueUsesWebpage(cue)) {
+                    broadcastGfxState(getSnapshot({ outputId: s.outputId, channelId: s.channelId, mode: "partial" }));
+                }
             } else {
                 _cycleCounters.set(cue.id, nextCount);
             }
@@ -1749,11 +1989,11 @@ function applyExternalData(dataObj, { replace = false } = {}) {
     g.dataFeed.lastError = "";
 
     const liveSlots = Object.values(g.liveSlots || {}).filter(s => s?.state === "on" && s.onAirCueId);
-    const sendLive = getOutputMode() === "webpage" && liveSlots.length > 0;
+    const webpageLive = liveSlots.some(slot => cueUsesWebpage(getCue(slot.onAirCueId)));
     notify({
         reason: "gfxDataFeed",
         persist: false,
-        broadcast: sendLive,
+        broadcast: webpageLive,
         updateHint: liveSlots.length > 0 ? { mode: "partial", all: true } : null
     });
     return true;
@@ -1878,6 +2118,8 @@ const GfxEngine = {
     addFieldGroupRow,
     updateFieldGroupRow,
     getCueCapabilities,
+    isCueComposed: (cueOrId) => isCueComposed(typeof cueOrId === "string" ? getCue(cueOrId) : cueOrId),
+    canTakeCue: (cueOrId) => canTakeCue(typeof cueOrId === "string" ? getCue(cueOrId) : cueOrId),
     getGroupRowStatus,
     getEffectiveRenderer,
     buildControlPayload,
@@ -1925,6 +2167,7 @@ const GfxEngine = {
     setCueTransform,
     resetCueTransform,
     addCustomTemplate,
+    duplicateTemplateAsCustom,
     updateCustomTemplate,
     convertCustomTemplateToHtml,
     deleteCustomTemplate,

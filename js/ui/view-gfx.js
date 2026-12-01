@@ -11,7 +11,7 @@
 import { GfxEngine } from "../gfx/engine.js";
 import { GFX_ANIMATIONS, GFX_BASE_CSS, GFX_POSITION_PRESETS, formatTimerSec, parseDurationToSec, computeTimerState, computeGapSec, normalizeCueTransform, buildCueTransformCss } from "../gfx/templates.js";
 import { openTemplatePickerModal, openBulkListModal } from "../gfx/studio-rundown.js";
-import { renderDesignerView, selectCustomTemplate, cleanupDesigner } from "../gfx/studio-designer.js";
+import { renderDesignerView, selectCustomTemplate, cleanupDesigner, addDesignerElement } from "../gfx/studio-designer.js";
 
 let studioMode = "rundown"; // "rundown" | "designer"
 let workflowMode = "design"; // "design" | "configure" | "outputs" | "operate"
@@ -68,6 +68,7 @@ function renderStageContent(container) {
 function renderDesignLibraryHtml(cue) {
     const esc = AppUI.esc;
     const g = GfxEngine.ensureGfxState();
+    const editableVisual = GfxEngine.getTemplate(cue?.templateId)?.kind === "visual";
     return `
         <div class="gfx-compact-head">
             <span class="section-label">Designs</span>
@@ -93,9 +94,9 @@ function renderDesignLibraryHtml(cue) {
                     <span class="badge">${cue?.fieldRuntime?.[fd.key] !== false ? "RUNTIME" : "DESIGN"}</span>
                 </button>`).join("") || `<span class="muted" style="padding:8px;">No exposed fields</span>`}
             <div class="gfx-object-tools">
-                <button class="btn btn-xs" id="btnGfxAddTextObject">+ Text / field</button>
-                <button class="btn btn-xs" id="btnGfxAddVisualObject">+ Shape</button>
-                <button class="btn btn-xs" id="btnGfxAddTimerObject">+ Timer</button>
+                <button class="btn btn-xs" id="btnGfxAddTextObject" ${editableVisual ? "" : "disabled"} title="${editableVisual ? "Add a text field to the custom design" : "Select or create an editable visual design first"}">+ Text / field</button>
+                <button class="btn btn-xs" id="btnGfxAddVisualObject" ${editableVisual ? "" : "disabled"} title="${editableVisual ? "Add a shape to the custom design" : "Select or create an editable visual design first"}">+ Shape</button>
+                <button class="btn btn-xs" id="btnGfxAddTimerObject" ${editableVisual ? "" : "disabled"} title="${editableVisual ? "Add a timer to the custom design" : "Select or create an editable visual design first"}">+ Timer</button>
             </div>
         </div>`;
 }
@@ -105,7 +106,7 @@ function renderDesignToolsHtml(cue) {
     if (!cue) return `<p class="muted">Create or select a design.</p>`;
     const tpl = GfxEngine.getTemplate(cue.templateId);
     const tr = normalizeCueTransform(cue.transform);
-    selectedDesignField ||= tpl.fields?.[0]?.key || "";
+    if (!tpl.fields?.some(fd => fd.key === selectedDesignField)) selectedDesignField = tpl.fields?.[0]?.key || "";
     const activeField = tpl.fields?.find(fd => fd.key === selectedDesignField);
     return `
         <div class="gfx-tool-head">
@@ -140,7 +141,7 @@ function renderDesignToolsHtml(cue) {
             <span class="section-label">Source design</span>
             ${tpl.kind === "visual" || tpl.kind === "html"
                 ? `<button class="btn btn-xs btn-accent-soft" id="btnGfxEditSource">Open visual / HTML designer</button>`
-                : `<span class="muted" style="font-size:10.5px;">Built-in source is locked. Use Template / Blank Visual to create an editable source.</span>`}
+                : `<button class="btn btn-xs btn-accent-soft" id="btnGfxEditSource">Edit a detached copy</button>`}
             <p class="muted" style="font-size:10.5px;">Component assets remain with this project.</p>
         </div>`;
 }
@@ -163,12 +164,12 @@ function renderConfigureDataHtml(cue) {
                 </div>
                 <div class="gfx-table-wrap">
                     <table class="gfx-data-table">
-                        <thead><tr><th>#</th>${group.fields.map(fd => `<th>${esc(fd.label || fd.key)}</th>`).join("")}<th>Status</th><th></th></tr></thead>
+                        <thead><tr><th>#</th>${group.fields.filter(fd => fd.runtime !== false).map(fd => `<th>${esc(fd.label || fd.key)}</th>`).join("")}<th>Status</th><th></th></tr></thead>
                         <tbody>${group.rows.map((row, idx) => {
                             const status = GfxEngine.getGroupRowStatus(cue, group.id, idx);
                             return `<tr class="${idx === group.stagedRowIndex ? "staged" : ""}">
                                 <td>${idx + 1}</td>
-                                ${group.fields.map(fd => `<td><input data-gfx-group-row="${esc(group.id)}:${idx}:${esc(fd.key)}" value="${esc(row[fd.key] ?? "")}" aria-label="${esc(fd.label || fd.key)}"></td>`).join("")}
+                                ${group.fields.filter(fd => fd.runtime !== false).map(fd => `<td><input data-gfx-group-row="${esc(group.id)}:${idx}:${esc(fd.key)}" value="${esc(row[fd.key] ?? "")}" aria-label="${esc(fd.label || fd.key)}"></td>`).join("")}
                                 <td><span class="badge ${status.valid ? "green" : "red"}">${status.valid ? "READY" : "INCOMPLETE"}</span></td>
                                 <td><button class="btn btn-xs" data-gfx-stage-row="${esc(cue.id)}:${esc(group.id)}:${idx}" ${status.valid ? "" : "disabled"}>Stage</button></td>
                             </tr>`;
@@ -176,7 +177,7 @@ function renderConfigureDataHtml(cue) {
                     </table>
                 </div>
                 <div class="gfx-data-policy">
-                    <label>Required fields ${group.fields.map(fd => `<label class="check-row"><input type="checkbox" data-gfx-group-required="${esc(group.id)}:${esc(fd.key)}" ${group.requiredFields.includes(fd.key) ? "checked" : ""}> ${esc(fd.label || fd.key)}</label>`).join("")}</label>
+                    <label>Required fields ${group.fields.filter(fd => fd.runtime !== false).map(fd => `<label class="check-row"><input type="checkbox" data-gfx-group-required="${esc(group.id)}:${esc(fd.key)}" ${group.requiredFields.includes(fd.key) ? "checked" : ""}> ${esc(fd.label || fd.key)}</label>`).join("")}</label>
                     <label>Optional blank
                         <select data-gfx-group-blank="${esc(group.id)}"><option value="retain" ${group.optionalBlankMode !== "blank" ? "selected" : ""}>Retain previous</option><option value="blank" ${group.optionalBlankMode === "blank" ? "selected" : ""}>Blank output</option></select>
                     </label>
@@ -195,7 +196,7 @@ function renderConfigureTimingHtml(cue) {
     return `
         <section class="gfx-config-card">
             <div class="gfx-config-heading"><div><span class="section-label">Named dynamic fields</span><h2>${esc(cue.name)}</h2></div></div>
-            <div class="gfx-fields-grid">${(tpl.fields || []).map(fd => `
+            <div class="gfx-fields-grid">${(tpl.fields || []).filter(fd => fd.runtime !== false).map(fd => `
                 <label class="field"><span>${esc(fd.label)}</span>
                     ${fd.type === "checkbox"
                         ? `<input type="checkbox" data-gfx-field="${esc(fd.key)}" ${cue.fields?.[fd.key] ? "checked" : ""}>`
@@ -239,7 +240,7 @@ function renderConfigureFieldsHtml(cue) {
     return `
         <section class="gfx-config-card">
             <div class="gfx-config-heading"><div><span class="section-label">Fields & runtime exposure</span><h2>${esc(cue.name)}</h2></div></div>
-            <div class="gfx-fields-grid">${(tpl.fields || []).map(fd => `
+            <div class="gfx-fields-grid">${(tpl.fields || []).filter(fd => fd.runtime !== false).map(fd => `
                 <label class="field"><span>${esc(fd.label)}</span>
                     <input type="${fd.type === "number" ? "number" : "text"}" data-gfx-field="${esc(fd.key)}" value="${esc(cue.fields?.[fd.key] ?? tpl.defaults?.[fd.key] ?? "")}">
                     <label class="check-row"><input type="checkbox" data-gfx-field-runtime="${esc(fd.key)}" ${cue.fieldRuntime?.[fd.key] !== false ? "checked" : ""}> Runtime / remote</label>
@@ -364,7 +365,7 @@ function renderOutputsWorkspaceHtml(g, outputId) {
     return `
         <div class="gfx-task-layout gfx-outputs-layout" data-gfx-task="outputs">
             <aside class="gfx-output-rail">
-                <div class="gfx-compact-head"><span class="section-label">Outputs</span><button class="btn btn-xs btn-accent-soft" id="btnGfxCreateOutput">+ Output</button></div>
+                <div class="gfx-compact-head"><span class="section-label">Outputs</span><div class="field-row"><button class="btn btn-xs btn-accent-soft" id="btnGfxCreateOutput">+ Output</button><button class="btn btn-xs" id="btnGfxDeleteOutput" ${g.outputs.length > 1 ? "" : "disabled"} title="Delete selected output and move its cues to the first remaining output">Delete</button></div></div>
                 ${g.outputs.map(item => `<button class="gfx-design-item ${item.id === output.id ? "active" : ""}" data-gfx-select-output="${esc(item.id)}"><strong>${esc(item.name)}</strong><span>${item.renderer === "atemMp" ? "Static MP" : "Webpage"} · ${item.layers?.length || 0} layers</span></button>`).join("")}
                 <section class="gfx-output-summary">
                     <span class="section-label">Status</span>
@@ -376,7 +377,7 @@ function renderOutputsWorkspaceHtml(g, outputId) {
             <main class="gfx-output-main">
                 <section class="gfx-output-heading">
                     <div><span class="section-label">Output composition</span><input id="inpGfxOutputName" value="${esc(output.name)}"></div>
-                    <div class="field-row"><button class="btn btn-xs" id="btnGfxBakeOutput" ${output.layers.every(layer => GfxEngine.getCueCapabilities(layer.designInstanceId).prerenderedMp) ? "" : "disabled"}>Pre-render static layers</button></div>
+                    <div class="field-row"><button class="btn btn-xs" id="btnGfxBakeOutput" ${output.layers.length && output.layers.every(layer => GfxEngine.getCueCapabilities(layer.designInstanceId).prerenderedMp) ? "" : "disabled"}>Pre-render static layers</button></div>
                 </section>
                 <section class="gfx-output-layers">
                     <div class="gfx-data-head"><div><strong>Ordered channels / layers</strong><span>Bottom-to-top composition</span></div>
@@ -391,7 +392,7 @@ function renderOutputsWorkspaceHtml(g, outputId) {
                             <div class="gfx-layer-main"><strong>${esc(cue?.name || layer.designInstanceId)}</strong><span>${esc(layer.channelId)} · ${caps.browserOnly ? "browser only" : "static eligible"}</span></div>
                             <label class="check-row"><input type="checkbox" data-gfx-layer-visible="${esc(layer.id)}" ${layer.visible ? "checked" : ""}> Visible</label>
                             <select data-gfx-layer-channel="${esc(layer.id)}">${g.channels.map(ch => `<option value="${esc(ch.id)}" ${ch.id === layer.channelId ? "selected" : ""}>${esc(ch.name)}</option>`).join("")}</select>
-                            <select data-gfx-layer-renderer="${esc(layer.id)}"><option value="webpage" ${layer.renderer !== "atemMp" ? "selected" : ""}>Webpage dynamic</option><option value="atemMp" ${layer.renderer === "atemMp" ? "selected" : ""} ${caps.browserOnly ? "disabled" : ""}>Static MP</option></select>
+                            <select data-gfx-layer-renderer="${esc(layer.id)}"><option value="webpage" ${GfxEngine.getEffectiveRenderer(cue) !== "atemMp" ? "selected" : ""}>Webpage dynamic</option><option value="atemMp" ${GfxEngine.getEffectiveRenderer(cue) === "atemMp" ? "selected" : ""} ${caps.browserOnly ? "disabled" : ""}>Static MP</option></select>
                             <button class="btn btn-xs" data-gfx-layer-remove="${esc(layer.id)}">Remove</button>
                         </article>`;
                     }).join("") || `<div class="gfx-empty-state">Add a Design instance as the first layer.</div>`}
@@ -403,7 +404,6 @@ function renderOutputsWorkspaceHtml(g, outputId) {
                         <label class="field">Fill input<select data-gfx-output-prop="fillInput">${buildInputSelectOptions(output.fillInput)}</select></label>
                         <label class="field">Key input<select data-gfx-output-prop="keyInput">${buildInputSelectOptions(output.keyInput)}</select></label>
                         <label class="field">Physical destination<select data-gfx-output-prop="autoKeyTarget">${buildAutoKeyTargetOptions(output.autoKeyTarget || "none")}</select></label>
-                        <label class="field">Status<select data-gfx-output-prop="statusMode"><option value="auto" ${(output.statusMode || "auto") === "auto" ? "selected" : ""}>Auto from layers</option><option value="manual" ${output.statusMode === "manual" ? "selected" : ""}>Manual</option></select></label>
                     </div>
                     <p class="muted">Output metadata does not reroute the ATEM. Routing occurs only through live output transport.</p>
                 </section>
@@ -418,7 +418,8 @@ function renderOutputsWorkspaceHtml(g, outputId) {
 function wireTaskSelection(container, ctx) {
     container.querySelectorAll("[data-gfx-select], [data-gfx-cueid]").forEach(card => {
         card.addEventListener("click", event => {
-            if (event.target.closest("button") && event.target !== card) return;
+            const nestedButton = event.target.closest("button");
+            if (nestedButton && nestedButton !== card) return;
             const id = card.dataset.gfxSelect || card.dataset.gfxCueid;
             ctx.setSelectedCueId(id);
             const cue = GfxEngine.getCue(id);
@@ -469,7 +470,7 @@ function wireConfigureActions(container, cue) {
         const tpl = GfxEngine.getTemplate(cue.templateId);
         const group = GfxEngine.addFieldGroup(cue.id, {
             name: `Linked Group ${GfxEngine.getFieldGroups(cue).length}`,
-            fields: (tpl.fields || []).map(fd => ({ key: fd.key, label: fd.label })),
+            fields: (tpl.fields || []).filter(fd => fd.runtime !== false).map(fd => ({ key: fd.key, label: fd.label })),
             rows: [{}]
         });
         if (group) render(container);
@@ -596,6 +597,7 @@ function renderTaskWorkspace(bodyHost, container, g, cue, ctx) {
                     <div class="gfx-operate-monitor-strip">
                         <div><span class="badge green">PREVIEW</span><strong>${esc(cue ? `${cue.name} · ${GfxEngine.getStagedCueFields(cue).title || "staged state"}` : "Select an instance")}</strong></div>
                         <div><span class="badge red">PROGRAM</span><strong>${esc(g.cues.find(item => {
+                            if (cue && (item.outputId !== cue.outputId || item.channelId !== cue.channelId)) return false;
                             const slot = GfxEngine.getSlot(item.outputId, item.channelId);
                             return slot?.state === "on" && slot.onAirCueId === item.id;
                         })?.name || "Clear")}</strong></div>
@@ -633,16 +635,19 @@ function renderTaskWorkspace(bodyHost, container, g, cue, ctx) {
         if (!cue) return;
         GfxEngine.updateCue(cue.id, { fieldRuntime: { ...(cue.fieldRuntime || {}), [chk.dataset.gfxFieldRuntime]: chk.checked } });
     }));
-    ["#btnGfxAddTextObject", "#btnGfxAddVisualObject", "#btnGfxAddTimerObject"].forEach(selector => {
+    [["#btnGfxAddTextObject", "text"], ["#btnGfxAddVisualObject", "shape"], ["#btnGfxAddTimerObject", "timer"]].forEach(([selector, kind]) => {
         container.querySelector(selector)?.addEventListener("click", () => {
-            if (cue && GfxEngine.getTemplate(cue.templateId)?.kind) openDesigner(cue.templateId, container);
-            else AppUI.toast("Choose Blank Visual or HTML / CSS to add elements to an editable source.", "info");
+            if (!cue) return;
+            const tpl = GfxEngine.getTemplate(cue.templateId);
+            if (tpl?.kind !== "visual") return;
+            addDesignerElement(tpl.id, kind);
+            openDesigner(tpl.id, container);
         });
     });
     container.querySelector("#btnGfxAddCue")?.addEventListener("click", () => openTemplatePickerModal(ctx, container));
     container.querySelector("#btnGfxBulkAdd")?.addEventListener("click", () => openBulkListModal(ctx, container));
     container.querySelector("#btnGfxBlankDesign")?.addEventListener("click", () => {
-        const tpl = GfxEngine.addCustomTemplate({ kind: "visual", name: "Blank Design" });
+        const tpl = GfxEngine.addCustomTemplate({ kind: "visual", name: "Blank Design", elements: [] });
         studioMode = "designer";
         selectCustomTemplate(tpl.id);
         render(container);
@@ -660,7 +665,14 @@ function renderTaskWorkspace(bodyHost, container, g, cue, ctx) {
             studioMode = "designer";
             render(container);
         } else {
-            AppUI.toast("Built-in template selected. Duplicate it with the custom designer to edit source.", "info");
+            const copy = GfxEngine.duplicateTemplateAsCustom(cue?.templateId);
+            if (copy) {
+                GfxEngine.updateCue(cue.id, { templateId: copy.id });
+                selectCustomTemplate(copy.id);
+                studioMode = "designer";
+                render(container);
+                AppUI.toast("Created a detached editable copy; the built-in template is unchanged.", "ok");
+            }
         }
     });
     container.querySelector("#inpGfxDesignName")?.addEventListener("change", e => GfxEngine.updateCue(cue.id, { name: e.target.value }));
@@ -719,11 +731,22 @@ function renderTaskWorkspace(bodyHost, container, g, cue, ctx) {
     container.querySelector("#btnGfxOperateOut")?.addEventListener("click", () => { if (cue) GfxEngine.outSlot(cue.outputId, cue.channelId); });
     container.querySelector("#btnGfxOpPrev")?.addEventListener("click", () => {
         const group = GfxEngine.getFieldGroups(cue)[0];
-        if (group?.rows?.length) { GfxEngine.stageCueItem(cue.id, (group.stagedRowIndex - 1 + group.rows.length) % group.rows.length, group.id); render(container); }
+        if (group?.rows?.length) {
+            for (let offset = 1; offset <= group.rows.length; offset++) {
+                const idx = (group.stagedRowIndex - offset + group.rows.length) % group.rows.length;
+                if (GfxEngine.getGroupRowStatus(cue, group.id, idx).valid) {
+                    GfxEngine.stageCueItem(cue.id, idx, group.id);
+                    break;
+                }
+            }
+            render(container);
+        }
     });
     container.querySelector("#btnGfxOpNext")?.addEventListener("click", () => {
         const group = GfxEngine.getFieldGroups(cue)[0];
-        if (group?.rows?.length) { GfxEngine.stageCueItem(cue.id, (group.stagedRowIndex + 1) % group.rows.length, group.id); render(container); }
+        if (group?.rows?.length) {
+            if (GfxEngine.stageCueItem(cue.id, GfxEngine.getNextValidRowIndex(cue, group, group.stagedRowIndex), group.id)) render(container);
+        }
     });
     container.querySelector("#btnGfxOpTimerStart")?.addEventListener("click", () => {
         if (!cue) return;
@@ -732,8 +755,23 @@ function renderTaskWorkspace(bodyHost, container, g, cue, ctx) {
         timer.running ? GfxEngine.timerPause(cue.id) : GfxEngine.timerStart(cue.id);
         render(container);
     });
-    container.querySelector("#btnGfxOpTimerStop")?.addEventListener("click", () => { if (cue) { GfxEngine.timerStop(cue.id); render(container); } });
-    container.querySelector("#btnGfxOpReset")?.addEventListener("click", () => { if (cue) { GfxEngine.timerReset(cue.id); GfxEngine.stageCueItem(cue.id, 0, "primary"); render(container); } });
+    container.querySelector("#btnGfxOpTimerStop")?.addEventListener("click", () => {
+        if (cue && GfxEngine.ensureGfxState().timers?.[cue.id]) {
+            GfxEngine.timerStop(cue.id);
+            render(container);
+        }
+    });
+    container.querySelector("#btnGfxOpReset")?.addEventListener("click", () => {
+        if (!cue) return;
+        if (GfxEngine.ensureGfxState().timers?.[cue.id]) GfxEngine.timerReset(cue.id);
+        const primary = GfxEngine.getFieldGroups(cue)[0];
+        if (primary?.rows?.length) {
+            for (let idx = 0; idx < primary.rows.length; idx++) {
+                if (GfxEngine.stageCueItem(cue.id, idx, primary.id)) break;
+            }
+        }
+        render(container);
+    });
     container.querySelector("#btnGfxClearField")?.addEventListener("click", () => {
         const field = container.querySelector("#selGfxClearField")?.value;
         if (cue && field) GfxEngine.setCueField(cue.id, field, "");
@@ -757,6 +795,14 @@ function renderTaskWorkspace(bodyHost, container, g, cue, ctx) {
     container.querySelector("#btnGfxCreateOutput")?.addEventListener("click", () => {
         const output = GfxEngine.addOutput(`Output ${GfxEngine.getOutputs().length + 1}`);
         activeMonitorOutputId = output.id;
+        render(container);
+    });
+    container.querySelector("#btnGfxDeleteOutput")?.addEventListener("click", () => {
+        if (!GfxEngine.deleteOutput(activeMonitorOutputId)) {
+            AppUI.toast("At least one GFX output is required.", "info");
+            return;
+        }
+        activeMonitorOutputId = GfxEngine.getOutputs()[0]?.id || "program";
         render(container);
     });
     container.querySelector("#inpGfxOutputName")?.addEventListener("change", event => {
@@ -813,6 +859,11 @@ function renderOperateControlsHtml(cue) {
     const groups = GfxEngine.getFieldGroups(cue);
     const timer = GfxEngine.ensureGfxState().timers?.[cue.id];
     const primary = groups[0];
+    const hasValidRows = !!primary?.rows?.length && primary.rows.some((_, idx) => GfxEngine.getGroupRowStatus(cue, primary.id, idx).valid);
+    const canTakeStaged = groups.every(group =>
+        !group.rows.length || GfxEngine.getGroupRowStatus(cue, group.id, group.stagedRowIndex ?? group.appliedRowIndex ?? 0).valid
+    );
+    const clearableFields = (GfxEngine.getTemplate(cue.templateId).fields || []).filter(fd => fd.runtime !== false && fd.showInOperate !== false);
     const currentLabel = primary?.rows?.[primary.appliedRowIndex] ? primary.fields.map(fd => primary.rows[primary.appliedRowIndex][fd.key]).filter(Boolean).join(" · ") : cue.name;
     const nextLabel = primary?.rows?.[primary.stagedRowIndex] ? primary.fields.map(fd => primary.rows[primary.stagedRowIndex][fd.key]).filter(Boolean).join(" · ") : "No staged record";
     const timerState = timer ? computeTimerState(timer, Date.now()) : null;
@@ -826,11 +877,11 @@ function renderOperateControlsHtml(cue) {
             <div><span class="section-label">NEXT / STAGED</span><strong>${esc(nextLabel)}</strong></div>
         </div>
         <div class="gfx-console-transport" aria-label="GFX transport">
-            <button class="btn" id="btnGfxOpPrev" ${primary?.rows?.length ? "" : "disabled"}>Prev</button>
-            <button class="btn" id="btnGfxOpTimerStart">${timer?.running ? "Pause" : "Start"}</button>
-            <button class="btn" id="btnGfxOpTimerStop">Stop</button>
-            <button class="btn" id="btnGfxOpNext" ${primary?.rows?.length ? "" : "disabled"}>Next</button>
-            <button class="btn btn-pgm solid" id="btnGfxOperateTake">TAKE</button>
+            <button class="btn" id="btnGfxOpPrev" ${hasValidRows ? "" : "disabled"}>Prev</button>
+            <button class="btn" id="btnGfxOpTimerStart" ${timer ? "" : "disabled"}>${timer?.running ? "Pause" : "Start"}</button>
+            <button class="btn" id="btnGfxOpTimerStop" ${timer ? "" : "disabled"}>Stop</button>
+            <button class="btn" id="btnGfxOpNext" ${hasValidRows ? "" : "disabled"}>Next</button>
+            <button class="btn btn-pgm solid" id="btnGfxOperateTake" ${GfxEngine.isCueComposed(cue) && canTakeStaged ? "" : "disabled"} title="${!GfxEngine.isCueComposed(cue) ? "Add this design to an output composition first" : !canTakeStaged ? "Stage a complete record before taking" : "Take staged graphic"}">TAKE</button>
             <button class="btn" id="btnGfxOperateOut">OUT</button>
             <button class="btn" id="btnGfxOpReset">Reset</button>
         </div>
@@ -843,7 +894,7 @@ function renderOperateControlsHtml(cue) {
                 ${group.rows.map((row, idx) => {
                     const status = GfxEngine.getGroupRowStatus(cue, group.id, idx);
                     if (status.hidden) return "";
-                    const summary = group.fields.map(fd => row[fd.key]).filter(Boolean).join(" · ") || `Record ${idx + 1}`;
+                    const summary = group.fields.filter(fd => fd.runtime !== false).map(fd => row[fd.key]).filter(Boolean).join(" · ") || `Record ${idx + 1}`;
                     return `<button class="gfx-record-button ${idx === group.stagedRowIndex ? "active" : ""}" data-gfx-stage-row="${esc(cue.id)}:${esc(group.id)}:${idx}">${esc(summary)}</button>`;
                 }).join("")}
             </div>
@@ -862,9 +913,9 @@ function renderOperateControlsHtml(cue) {
         ` : ""}
         <div class="field-row" style="gap:5px;">
             <select id="selGfxClearField" style="flex:1;">
-                ${(GfxEngine.getTemplate(cue.templateId).fields || []).map(fd => `<option value="${esc(fd.key)}">${esc(fd.label || fd.key)}</option>`).join("")}
+                ${clearableFields.map(fd => `<option value="${esc(fd.key)}">${esc(fd.label || fd.key)}</option>`).join("")}
             </select>
-            <button class="btn btn-xs" id="btnGfxClearField">Clear Field</button>
+            <button class="btn btn-xs" id="btnGfxClearField" ${clearableFields.length ? "" : "disabled"}>Clear Field</button>
         </div>
         `;
 }

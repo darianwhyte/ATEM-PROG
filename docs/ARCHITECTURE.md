@@ -84,6 +84,10 @@ The GFX UI has four first-class workflows: **DESIGN** for reusable 1920×1080 vi
 
 Remote, Companion and OSC integrations address stable payloads such as `{ type: "gfx.stageRow", designInstanceId, fieldGroupId, row }` and `{ type: "gfx.take", designInstanceId }`. `GfxEngine` continues to expose the legacy cue, `liveSlots`, webpage output and static MP APIs for compatibility.
 
+Custom visual sources are edited in `studio-designer.js` as a draft over the persisted `customTemplates[].elements[]` model. The desktop editor persists object name, visibility, lock, z-order, transform, appearance, project-local image data, and optional runtime metadata. Save/Apply is the engine boundary; dynamic Text/Image fields use stable generated IDs plus display names, while grouped rows and external sources remain Configure concerns. The renderer consumes the same element records, and remote summaries expose runtime metadata without a second editing model.
+
+The editor autosaves on property changes and navigation. Every custom visual/HTML source is linked to a reusable Design instance; built-in sources are detached into editable project copies before modification. The DESIGN surface uses an office-style ribbon, tool rail, layers, 1920×1080 canvas, rulers, safe guides and contextual properties. Multi-selection, marquee, grouped movement, group/ungroup, ticker/text effects and project-local font/image data remain serialized on visual element records.
+
 ---
 
 ## Hardware Profiles & Capability Gating (`js/profiles.js` & `js/sources.js`)

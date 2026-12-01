@@ -159,6 +159,21 @@ function renderCompanionOscCardHtml(esc, b = {}) {
     `;
 }
 
+function renderRemoteAccessCardHtml() {
+    return `
+        <section id="drvRemoteAccessCard" style="padding:10px; border-radius:8px; background:linear-gradient(135deg,rgba(56,189,248,.12),var(--bg-elevated) 70%); border:1px solid var(--accent-border); display:flex; flex-direction:column; gap:8px;">
+            <div class="field-row" style="justify-content:space-between;">
+                <span class="section-label">Remote Access / Link This Device</span>
+                <span class="badge cyan" id="drvRemoteAccessStatus">Checking LAN</span>
+            </div>
+            <div class="mono" id="drvRemoteAccessBase" style="font-size:11px; overflow-wrap:anywhere;">Checking bridge address...</div>
+            <div id="drvRemoteAccessWarning"></div>
+            <div id="drvRemoteAccessEntries" style="display:flex; flex-direction:column; gap:5px;"></div>
+            <div id="drvRemoteQr" style="display:none; padding:10px; border-radius:6px; background:var(--bg-surface); border:1px solid var(--border); flex-direction:column; align-items:center; gap:6px;"></div>
+        </section>
+    `;
+}
+
 function renderBridgeTabHtml(b, esc, proMode) {
     const cat = getBridgeSyncCatalog(b);
     const bridgeAvailable = typeof AtemBridge !== "undefined";
@@ -236,7 +251,7 @@ function renderBridgeTabHtml(b, esc, proMode) {
                         </label>
                         ${authCfg.enabled && authCfg.token ? `
                             <div class="field-row" style="gap:5px;">
-                                <input type="text" id="txtDrvAuthToken" value="${esc(authCfg.token)}" readonly class="mono" style="flex:1; font-size:11px; padding:4px 7px;">
+                                <input type="password" id="txtDrvAuthToken" value="${esc(authCfg.token)}" readonly class="mono" style="flex:1; font-size:11px; padding:4px 7px;" aria-label="LAN access token (censored)">
                                 <button type="button" class="btn btn-xs" id="btnDrvCopyToken">Copy</button>
                                 <button type="button" class="btn btn-xs" id="btnDrvRegenToken" title="Generate a new LAN token and disconnect unauthorized clients">↻ New</button>
                             </div>
@@ -257,6 +272,8 @@ function renderBridgeTabHtml(b, esc, proMode) {
                 </div>
             `;
         })()}
+
+        ${renderRemoteAccessCardHtml()}
 
         <div style="padding-top:10px; border-top:1px solid var(--border); display:flex; flex-direction:column; gap:8px;">
             <span class="section-label">Full Show Sync</span>
@@ -524,6 +541,65 @@ function wireBridgeTab(root, ctx) {
     });
 }
 
+async function hydrateRemoteAccessCard(root, b) {
+    if (typeof RemoteAccess === "undefined") return;
+    let status = null;
+    const isTestPage = typeof location !== "undefined" && /\/tests\.html$/i.test(location.pathname);
+    if (!isTestPage && b?.bridgeOpen && typeof fetch === "function") {
+        try {
+            const response = await fetch("/api/status", { credentials: "same-origin" });
+            if (response.ok) status = await response.json();
+        } catch {}
+    }
+    const currentOrigin = typeof location !== "undefined" ? location.origin : "http://127.0.0.1:8993";
+    const outputs = status?.gfx?.outputs || state?.gfx?.outputs || [];
+    const token = status?.auth?.token || b?.authConfig?.token || "";
+    const authEnabled = status ? !!status.auth?.enabled : !!b?.authConfig?.enabled;
+    const fallbackStatus = status || {
+        urls: { local: RemoteAccess.bridgeUrlToHttp?.(b?.bridgeUrl)?.origin || currentOrigin }
+    };
+    const base = RemoteAccess.selectRemoteBase(fallbackStatus, currentOrigin);
+    const entries = RemoteAccess.enumerateRemoteEntries({ baseUrl: base.origin, outputs, token, authEnabled });
+    const baseEl = root.querySelector("#drvRemoteAccessBase");
+    const statusEl = root.querySelector("#drvRemoteAccessStatus");
+    const warning = root.querySelector("#drvRemoteAccessWarning");
+    const list = root.querySelector("#drvRemoteAccessEntries");
+    if (!baseEl || !statusEl || !warning || !list) return;
+    baseEl.textContent = base.origin;
+    statusEl.textContent = authEnabled ? "LAN Auth On" : "Open LAN";
+    if (!status || base.loopback) {
+        warning.innerHTML = `<div class="muted" style="font-size:10px; color:var(--amber-text);">⚠ ${base.loopback ? "Loopback-only link. Connect the host to Wi-Fi/LAN before linking a device." : "Bridge status unavailable; reconnect before sharing."}</div>`;
+    } else warning.innerHTML = "";
+    list.innerHTML = entries.map((entry, index) => `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:6px 7px; border-radius:5px; background:var(--bg-surface); border:1px solid var(--border);">
+            <div style="min-width:0;">
+                <strong style="font-size:10px;">${AppUI.esc(entry.label)}</strong>
+                <div class="mono muted" style="font-size:9px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${AppUI.esc(RemoteAccess.censorUrl(entry.url))}">${AppUI.esc(RemoteAccess.censorUrl(entry.url))}</div>
+            </div>
+            <div class="field-row" style="gap:3px; flex-wrap:wrap; justify-content:flex-end;">
+                <button class="btn btn-xs btn-primary" data-drv-remote-open="${index}">Open</button>
+                <button class="btn btn-xs" data-drv-remote-copy="${index}">Copy</button>
+                ${entry.pairUrl ? `<button class="btn btn-xs" data-drv-remote-key="${index}">Key</button>` : ""}
+                <button class="btn btn-xs btn-accent-soft" data-drv-remote-qr="${index}">QR</button>
+            </div>
+        </div>
+    `).join("");
+    list.querySelectorAll("[data-drv-remote-open]").forEach(btn => btn.addEventListener("click", () => window.open(entries[Number(btn.dataset.drvRemoteOpen)].url, "_blank")));
+    list.querySelectorAll("[data-drv-remote-key]").forEach(btn => btn.addEventListener("click", () => window.open(entries[Number(btn.dataset.drvRemoteKey)].pairUrl, "_blank")));
+    list.querySelectorAll("[data-drv-remote-copy]").forEach(btn => btn.addEventListener("click", async () => {
+        try { await navigator.clipboard?.writeText(entries[Number(btn.dataset.drvRemoteCopy)].url); } catch {}
+        AppUI.toast?.("Copied remote URL.", "ok");
+    }));
+    list.querySelectorAll("[data-drv-remote-qr]").forEach(btn => btn.addEventListener("click", () => {
+        const qr = root.querySelector("#drvRemoteQr");
+        const entry = entries[Number(btn.dataset.drvRemoteQr)];
+        const links = [{ label: entry.label, url: entry.url }];
+        if (entry.pairUrl) links.push({ label: `${entry.label} — Key`, url: entry.pairUrl });
+        qr.innerHTML = links.map(link => `<div style="display:flex; flex-direction:column; align-items:center; gap:4px;">${RemoteAccess.qrToSvg(link.url, { size: 210 })}<span style="font-size:10px;">${AppUI.esc(link.label)}</span></div>`).join("");
+        qr.style.display = "flex";
+    }));
+}
+
 export function renderConnectionsDrawer(ctx) {
     const { ensureBackdrop, close, openCaptureDrawer } = ctx;
     const root = ensureBackdrop();
@@ -555,4 +631,7 @@ export function renderConnectionsDrawer(ctx) {
     root.querySelector("#btnDrvGoCapture")?.addEventListener("click", () => openCaptureDrawer());
 
     wireBridgeTab(root, ctx);
+    hydrateRemoteAccessCard(root, b).then(() => {
+        if (ctx.remoteAccessFocus) root.querySelector("#drvRemoteAccessCard")?.scrollIntoView({ block: "center" });
+    });
 }

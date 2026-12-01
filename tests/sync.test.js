@@ -817,6 +817,37 @@ const AtemSyncTestSuite = (() => {
                             await new Promise(r => setTimeout(r, 380));
                             const reactivatedEl = doc.querySelector('#gfxStageRoot .gfx-channel-slot[data-channel="program:ch_bug"]');
                             assert(reactivatedEl?.querySelector("[data-gfx-cue]"), "Reactivated GFX slot survives the cancelled exit timer");
+
+                            iframe.contentWindow.__applyGfxState({
+                                channels: [{ id: "ch_main", name: "Main" }, { id: "ch_bug", name: "Bug" }],
+                                outputs: [{
+                                    id: "program",
+                                    name: "Program",
+                                    layers: [
+                                        { id: "main_layer", designInstanceId: "cue_m", channelId: "ch_main", visible: false },
+                                        { id: "bug_layer", designInstanceId: "cue_b", channelId: "ch_bug", visible: true }
+                                    ]
+                                }],
+                                cues: [cueMain, cueBug],
+                                liveSlots: {
+                                    "program:ch_main": { outputId: "program", channelId: "ch_main", state: "on", onAirCueId: "cue_m" },
+                                    "program:ch_bug": { outputId: "program", channelId: "ch_bug", state: "on", onAirCueId: "cue_b" }
+                                }
+                            });
+                            await new Promise(r => setTimeout(r, 420));
+                            assert(!doc.querySelector('[data-channel="program:ch_main"]'), "gfx-output removes hidden composition layers");
+                            assert(doc.querySelector('[data-channel="program:ch_bug"] [data-gfx-cue]'), "gfx-output retains visible composition layers");
+
+                            iframe.contentWindow.__applyGfxState({
+                                channels: [{ id: "ch_main", name: "Main" }],
+                                outputs: [{ id: "program", name: "Program", layers: [{ id: "main_layer", designInstanceId: "cue_m", channelId: "ch_main", visible: true }] }],
+                                cues: [cueMain],
+                                liveSlots: {
+                                    "program:ch_main": { outputId: "program", channelId: "ch_main", state: "on", onAirCueId: "cue_m", renderer: "atemMp" }
+                                }
+                            });
+                            await new Promise(r => setTimeout(r, 420));
+                            assert(!doc.querySelector('[data-channel="program:ch_main"] [data-gfx-cue]'), "gfx-output ignores static Media Pool slots when a mixed snapshot arrives");
                         } finally {
                             iframe.remove();
                         }
@@ -876,7 +907,7 @@ const AtemSyncTestSuite = (() => {
                         const { bakeCueListToMediaPool } = await import(new URL("js/gfx/rasterizer.js", location.href).href);
 
                         // 1. Custom HTML/Visual XSS hardening + self-closing img
-                        const dirty = '<img src="x"onerror="alert(1)"><svg/onload=alert(1)><scr<script></script>ipt>alert(2)</script><iframe src="javascript:alert(3)"></iframe><a href="javascript:alert(4)">click</a><div>Safe</div>';
+                        const dirty = '<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="onerror="alert(1)"><svg/onload=alert(1)><scr<script></script>ipt>alert(2)</script><iframe src="javascript:alert(3)"></iframe><a href="javascript:alert(4)">click</a><div>Safe</div>';
                         const cleaned = sanitizeCustomHtml(dirty);
                         const tmpSan = document.createElement("div");
                         tmpSan.innerHTML = cleaned;

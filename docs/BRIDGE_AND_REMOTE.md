@@ -48,6 +48,14 @@ LAN token authentication is **ON by default** (with `127.0.0.1`/`::1` auto-trust
 
 Authenticated LAN callers can supply the token via `Authorization: Bearer <token>`, `X-ATEM-Token: <token>`, or an `HttpOnly` cookie exchanged via `POST /api/auth/session`. Copied `remote.html` / `/gfx` / Studio LAN URLs use a `#token=...` hash fragment (never sent to HTTP logs) which the page exchanges for a session cookie and strips from the address bar.
 
+### Remote Access Hub (`/remotes`)
+
+Open `http://<host-lan-ip>:8993/remotes` from an iPad, phone, secondary PC, or browser source. The page is publicly served within the existing private-LAN boundary and presents a token prompt when LAN auth is required. A valid token is exchanged for the existing `HttpOnly; SameSite=Strict` session cookie; the fragment is removed from the address bar after use.
+
+The hub lists the Main Studio, Touch Switcher Remote, every configured webpage GFX output, and direct fill/key URL pairs. Each entry provides **Open**, **Copy URL**, and an offline-generated **QR**. The host Launcher and Studio Connections drawer contain the same controls and prefer an externally reachable LAN origin, warning instead of silently sharing `127.0.0.1`.
+
+The QR generator is bundled locally and makes no network requests. Token-bearing links are censored in visible UI; copying or scanning necessarily carries the token fragment into the target page so it can establish a cookie.
+
 ---
 
 ## Live Sync, Echo Guard & 15Hz Hardware Audio Meters

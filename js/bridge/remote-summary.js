@@ -200,9 +200,20 @@ export function buildStudioSummary() {
                 onAir: !!(slot?.state === "on" && slot?.onAirCueId === c.id),
                 summary: String(summary || ""),
                 itemCount,
+                composed: gfxEng?.isCueComposed?.(c) !== false,
+                canTake: (c.fieldGroups || []).every(group =>
+                    !group.rows?.length || gfxEng?.getGroupRowStatus?.(c, group.id, group.stagedRowIndex ?? group.appliedRowIndex ?? 0)?.valid !== false
+                ),
                 activeItemIndex: Number(c.activeItemIndex) || 0,
                 hasTimer: !!rawTimer,
                 capabilities,
+                runtimeFields: (gfxEng?.getTemplate?.(c.templateId)?.fields || []).map(field => ({
+                    key: field.key,
+                    label: field.label,
+                    type: field.type || "text",
+                    runtime: c.fieldRuntime?.[field.key] ?? (field.runtime !== false),
+                    showInOperate: field.showInOperate !== false
+                })),
                 controls: {
                     take: gfxEng?.buildControlPayload?.("take", c) || { type: "gfx.take", designInstanceId: c.designInstanceId || c.id },
                     out: { type: "gfx.channelTransport", operation: "out", outputId: outId, channelId: chId },
@@ -211,7 +222,7 @@ export function buildStudioSummary() {
                 fieldGroups: (c.fieldGroups || []).map(group => ({
                     id: group.id,
                     name: group.name,
-                    fieldKeys: (group.fields || []).map(f => f.key),
+                    fieldKeys: (group.fields || []).filter(f => f.runtime !== false).map(f => f.key),
                     stagedRow: Number(group.stagedRowIndex) || 0,
                     appliedRow: Number(group.appliedRowIndex) || 0,
                     rows: (group.rows || []).map((row, rowIndex) => ({

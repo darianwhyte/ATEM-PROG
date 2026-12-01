@@ -49,6 +49,23 @@
             color: var(--text-muted);
             white-space: pre-wrap;
         }
+        .remote-base { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; }
+        .remote-entry { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:9px 10px; border-radius:var(--radius-sm); background:var(--bg-elevated); border:1px solid var(--border); }
+        .remote-entry-main { min-width:0; flex:1; }
+        .remote-entry-url { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .remote-entry-actions { display:flex; gap:5px; flex-wrap:wrap; justify-content:flex-end; }
+        .remote-warning { padding:8px 10px; border-radius:var(--radius-sm); border:1px solid rgba(245,158,11,.45); background:rgba(245,158,11,.1); color:var(--amber-text); font-size:11px; }
+        .remote-qr-modal { position:fixed; inset:0; z-index:100; display:none; align-items:center; justify-content:center; padding:18px; background:rgba(0,0,0,.72); }
+        .remote-qr-dialog { width:min(720px, 100%); max-height:90vh; overflow:auto; padding:16px; border-radius:var(--radius-lg); background:var(--bg-surface); border:1px solid var(--border); }
+        .remote-qr-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:14px; margin-top:14px; }
+        .remote-qr-card { display:flex; flex-direction:column; align-items:center; gap:7px; padding:12px; border-radius:var(--radius-sm); background:var(--bg-elevated); }
+        .remote-qr-card svg { width:min(260px,100%); height:auto; }
+        @media (max-width:520px) {
+            .launcher-wrap { padding:10px; }
+            .launcher-hero { align-items:flex-start; flex-direction:column; }
+            .remote-entry { align-items:flex-start; flex-direction:column; }
+            .remote-entry-actions { width:100%; justify-content:flex-start; }
+        }
     </style>
 </head>
 <body>
@@ -73,6 +90,7 @@
             <span class="badge" id="clientsBadge">0 Connected Devices</span>
         </div>
         <div class="field-row" style="gap:10px;">
+            <button class="btn btn-accent-soft" id="btnOpenRemoteHub">↗ Remote Access / Link This Device</button>
             <label for="selStartupMode" class="muted" style="font-size:12px; white-space:nowrap;">Startup Mode</label>
             <select id="selStartupMode" style="flex:1; padding:6px 8px; font-size:12px;">
                 <option value="resume">Resume Show (if saved)</option>
@@ -104,8 +122,15 @@
 
     <div class="card" style="display:flex; flex-direction:column; gap:10px;">
         <div class="field-row" style="justify-content:space-between;">
-            <span class="section-label">Network Access (iPads, Phones & Secondary PCs)</span>
+            <span class="section-label">Remote Access / Link This Device</span>
             <span class="badge cyan" id="lanBadge">LAN Active</span>
+        </div>
+        <div class="remote-base">
+            <div style="min-width:0;">
+                <div class="muted" style="font-size:10px;">Current externally reachable bridge URL</div>
+                <div id="remoteBaseUrl" class="mono" style="font-size:12px; overflow-wrap:anywhere;">Checking bridge...</div>
+            </div>
+            <span class="badge" id="remoteSessionBadge">Checking session</span>
         </div>
         <div class="field-row" style="justify-content:space-between; flex-wrap:wrap; gap:8px; padding:7px 10px; border-radius:var(--radius-sm); background:var(--bg-elevated); border:1px solid var(--border);">
             <label class="check-row" style="font-size:12px;">
@@ -113,11 +138,11 @@
                 <span><strong>Require LAN Access Token</strong> <span class="muted">(localhost auto-trusted)</span></span>
             </label>
             <div class="field-row" id="lanTokenRow" style="display:none; gap:6px; flex:1; min-width:210px;">
-                <input type="text" id="txtLanToken" readonly class="mono" style="flex:1; font-size:11px; padding:4px 7px;" aria-label="LAN Access Token">
-                <button class="btn btn-xs" id="btnCopyToken">Copy</button>
+                <input type="password" id="txtLanToken" readonly class="mono" style="flex:1; font-size:11px; padding:4px 7px;" aria-label="LAN Access Token (censored)">
                 <button class="btn btn-xs" id="btnRegenToken" title="Generate a new token and revoke old LAN sessions">↻ New</button>
             </div>
         </div>
+        <div id="remoteWarning"></div>
         <div id="lanUrlList" style="display:flex; flex-direction:column; gap:7px;"></div>
         <div class="muted" style="font-size:11px;">
             Open the <strong>Touch Remote</strong> URL on any iPad or phone on the same Wi-Fi/LAN for instant switching, Aux routing, Macro pads, or wireless Camera Tally mode. When LAN Token Auth is enabled, copied LAN URLs include a <code>#token=</code> fragment (exchanged for an <code>HttpOnly</code> cookie and stripped from the URL bar).
@@ -155,6 +180,18 @@
     </div>
 </div>
 
+<div class="remote-qr-modal" id="remoteQrModal" role="dialog" aria-modal="true" aria-label="Remote Access QR codes">
+    <div class="remote-qr-dialog">
+        <div class="field-row" style="justify-content:space-between;">
+            <strong id="remoteQrTitle">Open Remote Access Link</strong>
+            <button class="btn btn-sm btn-ghost" id="btnCloseRemoteQr">✕</button>
+        </div>
+        <div id="remoteQrGrid" class="remote-qr-grid"></div>
+        <p class="muted" style="font-size:11px; margin:12px 0 0;">Generated entirely on this computer. When LAN authentication is enabled, the QR contains a one-time setup fragment that is exchanged for an HttpOnly session and removed from the browser address bar.</p>
+    </div>
+</div>
+
+<script src="js/remote-access.js"></script>
 <script>
     const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
     let ws = null;
@@ -166,6 +203,22 @@
     let atemActionTitle = "";
     const DISCOVERY_INTERFACE_KEY = "atem_prog_discovery_interface_v1";
     let interfaceOptionsSignature = "";
+
+    function publishSavedRemoteCatalog() {
+        if (!ws || ws.readyState !== 1) return;
+        try {
+            const saved = JSON.parse(localStorage.getItem("atem_prog_state_v1") || "{}");
+            const outputs = Array.isArray(saved?.gfx?.outputs)
+                ? saved.gfx.outputs.map(output => ({
+                    id: output?.id,
+                    name: output?.name,
+                    renderer: output?.renderer,
+                    bgMode: output?.bgMode
+                }))
+                : [];
+            ws.send(JSON.stringify({ cmd: "publishRemoteCatalog", outputs }));
+        } catch {}
+    }
 
     function esc(val) {
         return String(val ?? "")
@@ -233,6 +286,72 @@
         setTimeout(() => { btn.textContent = old; }, 1200);
     }
 
+    function openRemoteQr(entry) {
+        const urls = [{ label: entry.isPair ? "Fill" : entry.label, url: entry.url }];
+        if (entry.pairUrl) urls.push({ label: "Key", url: entry.pairUrl });
+        const grid = document.getElementById("remoteQrGrid");
+        document.getElementById("remoteQrTitle").textContent = entry.label;
+        grid.innerHTML = urls.map(item => `
+            <div class="remote-qr-card">
+                ${RemoteAccess.qrToSvg(item.url, { size: 270 })}
+                <strong style="font-size:12px;">${esc(item.label)}</strong>
+                <button class="btn btn-xs" data-copy-url="${esc(item.url)}">Copy URL</button>
+            </div>
+        `).join("");
+        grid.querySelectorAll("[data-copy-url]").forEach(btn => btn.addEventListener("click", () => copyText(btn.dataset.copyUrl, btn)));
+        document.getElementById("remoteQrModal").style.display = "flex";
+    }
+
+    function renderRemoteHub(data) {
+        const base = RemoteAccess.selectRemoteBase(data, location.origin);
+        const token = data.auth?.token || "";
+        const outputs = data.gfx?.outputs || [];
+        const entries = RemoteAccess.enumerateRemoteEntries({
+            baseUrl: base.origin,
+            outputs,
+            token,
+            authEnabled: !!data.auth?.enabled
+        });
+        document.getElementById("remoteBaseUrl").textContent = base.origin;
+        const sessionBadge = document.getElementById("remoteSessionBadge");
+        sessionBadge.textContent = data.auth?.enabled ? "LAN Auth On" : "Open LAN";
+        sessionBadge.className = `badge ${data.auth?.enabled ? "green" : "cyan"}`;
+        const warning = document.getElementById("remoteWarning");
+        warning.innerHTML = "";
+        if (!data.lanEnabled || base.loopback) {
+            warning.className = "remote-warning";
+            warning.innerHTML = "⚠ No externally reachable LAN address is available. Share links only on this computer, and connect the host to the same Wi-Fi/LAN before linking an iPad or phone.";
+        } else {
+            warning.className = "";
+        }
+
+        const listEl = document.getElementById("lanUrlList");
+        listEl.innerHTML = entries.map((entry, index) => `
+            <div class="remote-entry">
+                <div class="remote-entry-main">
+                    <div style="font-size:10px; color:var(--text-muted);">${esc(entry.group)}</div>
+                    <strong style="font-size:12px;">${esc(entry.label)}</strong>
+                    <div class="muted" style="font-size:10px;">${esc(entry.description || "")}</div>
+                    <div class="mono remote-entry-url" style="font-size:10px; margin-top:3px;" title="${esc(RemoteAccess.censorUrl(entry.url))}">${esc(RemoteAccess.censorUrl(entry.url))}</div>
+                </div>
+                <div class="remote-entry-actions">
+                    <button class="btn btn-xs btn-primary" data-open-index="${index}">Open</button>
+                    <button class="btn btn-xs" data-copy-index="${index}">${entry.isPair ? "Copy Fill" : "Copy URL"}</button>
+                    ${entry.pairUrl ? `<button class="btn btn-xs" data-open-key-index="${index}">Open Key</button><button class="btn btn-xs" data-copy-key-index="${index}">Copy Key</button>` : ""}
+                    <button class="btn btn-xs btn-accent-soft" data-qr-index="${index}">QR</button>
+                </div>
+            </div>
+        `).join("");
+        listEl.querySelectorAll("[data-open-index]").forEach(btn => btn.addEventListener("click", () => window.open(entries[Number(btn.dataset.openIndex)].url, "_blank")));
+        listEl.querySelectorAll("[data-open-key-index]").forEach(btn => btn.addEventListener("click", () => window.open(entries[Number(btn.dataset.openKeyIndex)].pairUrl, "_blank")));
+        listEl.querySelectorAll("[data-copy-index]").forEach(btn => btn.addEventListener("click", () => copyText(entries[Number(btn.dataset.copyIndex)].url, btn)));
+        listEl.querySelectorAll("[data-copy-key-index]").forEach(btn => btn.addEventListener("click", () => copyText(entries[Number(btn.dataset.copyKeyIndex)].pairUrl, btn)));
+        listEl.querySelectorAll("[data-qr-index]").forEach(btn => btn.addEventListener("click", () => {
+            try { openRemoteQr(entries[Number(btn.dataset.qrIndex)]); }
+            catch { copyText(entries[Number(btn.dataset.qrIndex)].url, btn); }
+        }));
+    }
+
     async function pollStatus() {
         try {
             const resp = await fetch("/api/status");
@@ -275,31 +394,7 @@
                 showAtemAction(atemActionMessage || "No Hardware Connected", atemActionClass, atemActionTitle);
             }
 
-            const listEl = document.getElementById("lanUrlList");
-            const lan = data.urls?.lan || [];
-            if (lan.length === 0) {
-                listEl.innerHTML = `<div class="url-row"><span class="mono">${esc(data.urls.local)}</span><button class="btn btn-xs" data-copy-url="${esc(data.urls.local)}">Copy</button></div>`;
-            } else {
-                listEl.innerHTML = lan.map(item => `
-                    <div class="url-row">
-                        <div style="min-width:0;">
-                            <div style="font-size:11px; color:var(--text-muted);">${esc(item.iface)} · Full Studio UI</div>
-                            <div class="mono" style="font-size:12px;">${esc(item.studio)}</div>
-                        </div>
-                        <button class="btn btn-xs" data-copy-url="${esc(item.studio)}">Copy</button>
-                    </div>
-                    <div class="url-row">
-                        <div style="min-width:0;">
-                            <div style="font-size:11px; color:var(--accent-text);">${esc(item.iface)} · iPad / Phone Touch Remote</div>
-                            <div class="mono" style="font-size:12px;">${esc(item.remote)}</div>
-                        </div>
-                        <button class="btn btn-xs btn-accent-soft" data-copy-url="${esc(item.remote)}">Copy</button>
-                    </div>
-                `).join("");
-            }
-            listEl.querySelectorAll("[data-copy-url]").forEach(btn => {
-                btn.addEventListener("click", () => copyText(btn.dataset.copyUrl, btn));
-            });
+            renderRemoteHub(data);
 
             const logBox = document.getElementById("logBox");
             logBox.textContent = (data.logs || []).join("\n") || "Service ready.";
@@ -318,6 +413,11 @@
             document.getElementById("svcBadge").textContent = "● Stopped";
             document.getElementById("svcBadge").className = "badge red";
             document.getElementById("svcMeta").textContent = "Service offline — re-run Launch-ATEM-PROG.bat";
+            const warning = document.getElementById("remoteWarning");
+            if (warning) {
+                warning.className = "remote-warning";
+                warning.textContent = "⚠ Bridge offline or disconnected. Reopen the host Launcher before sharing Remote Access links.";
+            }
         }
     }
 
@@ -339,6 +439,7 @@
         }
         sock.addEventListener("open", () => {
             if (sock !== ws) return;
+            publishSavedRemoteCatalog();
             while (queuedWsCommands.length && sock.readyState === 1) {
                 const command = queuedWsCommands.shift();
                 try {
@@ -465,6 +566,7 @@
         window.open(`/?startup=${encodeURIComponent(mode)}`, "_blank");
     });
     document.getElementById("btnOpenRemote").addEventListener("click", () => window.open("/remote.html", "_blank"));
+    document.getElementById("btnOpenRemoteHub")?.addEventListener("click", () => document.getElementById("remoteBaseUrl")?.scrollIntoView({ behavior: "smooth", block: "center" }));
     document.getElementById("btnOpenGfx").addEventListener("click", () => window.open("/gfx", "_blank"));
     document.getElementById("btnOpenTests").addEventListener("click", () => window.open("/tests.html", "_blank"));
     document.getElementById("btnCopyDiag").addEventListener("click", async () => {
@@ -506,10 +608,6 @@
     document.getElementById("chkLanAuth")?.addEventListener("change", (e) => {
         updateLanAuth({ enabled: e.target.checked });
     });
-    document.getElementById("btnCopyToken")?.addEventListener("click", () => {
-        const val = document.getElementById("txtLanToken")?.value || "";
-        if (val) copyText(val, document.getElementById("btnCopyToken"));
-    });
     document.getElementById("btnRegenToken")?.addEventListener("click", () => {
         updateLanAuth({ enabled: true, regenerate: true });
     });
@@ -526,8 +624,27 @@
         window.close();
     });
 
-    pollStatus();
-    setInterval(pollStatus, 2500);
+    document.getElementById("btnCloseRemoteQr")?.addEventListener("click", () => {
+        document.getElementById("remoteQrModal").style.display = "none";
+    });
+    document.getElementById("remoteQrModal")?.addEventListener("click", (e) => {
+        if (e.target.id === "remoteQrModal") e.currentTarget.style.display = "none";
+    });
+    (async () => {
+        const pending = RemoteAccess.consumeAuthFragment(location, history).token;
+        if (pending) {
+            try {
+                await fetch("/api/auth/session", {
+                    method: "POST",
+                    credentials: "same-origin",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ token: pending })
+                });
+            } catch {}
+        }
+        await pollStatus();
+        setInterval(pollStatus, 2500);
+    })();
 </script>
 </body>
 </html>

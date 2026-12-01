@@ -364,6 +364,8 @@ const HANDLERS = {
         if (a.row !== undefined && !eng.stageCueItem?.(cue.id, Number(a.row), a.fieldGroupId || "primary")) {
             return "Invalid or incomplete GFX record";
         }
+        if (eng.isCueComposed?.(cue.id) === false) return "GFX design is not assigned to an output layer";
+        if (eng.canTakeCue?.(cue.id) === false) return "Stage a valid GFX record before taking";
         eng.takeCue(cue.id, a.opts || {});
         return null;
     },
@@ -378,6 +380,8 @@ const HANDLERS = {
         if (slot?.state === "on" && slot?.onAirCueId === cue.id) {
             eng.outSlot(outId, chId);
         } else {
+            if (eng.isCueComposed?.(cue.id) === false) return "GFX design is not assigned to an output layer";
+            if (eng.canTakeCue?.(cue.id) === false) return "Stage a valid GFX record before taking";
             eng.takeCue(cue.id, a.opts || {});
         }
         return null;

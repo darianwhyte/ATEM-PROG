@@ -51,7 +51,7 @@ const OverlaysUI = (() => {
     async function openConnectionsDrawer(tab = "bridge") {
         if (tab === "capture") return openCaptureDrawer();
         activeOverlay = "connections";
-        renderConnectionsDrawer(baseCtx);
+        renderConnectionsDrawer({ ...baseCtx, remoteAccessFocus: tab === "remote" });
     }
 
     async function openCaptureDrawer() {

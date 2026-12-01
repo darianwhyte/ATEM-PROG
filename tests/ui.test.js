@@ -1796,6 +1796,8 @@ const AtemUiTestSuite = (() => {
 
                             assert(!!rd.querySelector('#remTabs [data-tab="gfx"]'), "Touch Remote includes GFX navigation tab");
                             assert(!!rd.querySelector('[data-rem-gfxcue="cue_timer_1"]'), "Remote GFX tab renders cue cards");
+                            rd.querySelector('[data-rem-gfx-step="cue_l3_1:1"]')?.click();
+                            assertEqual(emitted[emitted.length - 1]?.type, "gfx.stageRow", "Remote Next stages a valid record instead of taking immediately");
                             const remMsgInp = rd.querySelector('[data-rem-gfx-msg="cue_timer_1"]');
                             assert(!!remMsgInp, "Remote GFX tab renders speaker message draft field");
                             remMsgInp.focus();
@@ -2241,6 +2243,252 @@ const AtemUiTestSuite = (() => {
                         const summary = AtemBridge.buildStudioSummary().gfx;
                         assertEqual(summary.designInstances.find(id => id === l3.id), l3.id, "Remote summary exposes designInstance identity");
                         assert(summary.cues.find(c => c.id === l3.id).fieldGroups[0].rows[0].control.type === "gfx.stageRow", "Remote row summary includes dispatchable control payload");
+                    }
+                },
+                {
+                    name: "Focused GFX regressions: composition CRUD, custom entry/edit, stale controls, and output-aware transport",
+                    async fn() {
+                        resetFreshProfile("ATEM 2 M/E Constellation HD");
+                        state.gfx = createDefaultGfxState();
+                        const stage = getStage();
+                        ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-workflow="design"]')?.click();
+                        stage.querySelector('[data-gfx-select="cue_bug_1"] strong')?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+                        assertEqual(ViewGfx.getSelectedCueId(), "cue_bug_1", "Clicking a design label selects it through the nested button content");
+
+                        const builtInCount = GfxEngine.ensureGfxState().customTemplates.length;
+                        ViewGfx.render(stage);
+                        stage.querySelector("#btnGfxEditSource")?.click();
+                        assert(GfxEngine.ensureGfxState().customTemplates.length === builtInCount + 1, "Editing a built-in design creates a detached custom copy");
+                        const detachedCue = GfxEngine.getCue("cue_bug_1");
+                        assert(GfxEngine.getTemplate(detachedCue.templateId).kind, "Detached cue points at an editable custom source");
+                        ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-workflow="design"]')?.click();
+                        stage.querySelector('[data-gfx-select="cue_bug_1"]')?.click();
+
+                        // + Blank Visual is truly blank, and the visible object tools add real elements.
+                        stage.querySelector("#btnGfxBlankDesign")?.click();
+                        const blank = GfxEngine.ensureGfxState().customTemplates.at(-1);
+                        assert(blank && blank.elements.length === 0, "Blank Visual creates an empty editable visual source");
+                        const before = blank.elements.length;
+                        stage.querySelector('[data-des-addel="shape"]')?.click();
+                        assertEqual(stage.querySelectorAll(".gfx-layer-object").length, before + 1, "Designer Shape tool adds an editable visual element draft");
+                        stage.querySelector('[data-des-addel="timer"]')?.click();
+                        stage.querySelector("#btnDesApply")?.click();
+                        assertEqual(GfxEngine.getTemplate(blank.id).hasTimer, true, "Designer Timer tool updates template capability metadata");
+                        stage.querySelector("#btnDesUseCue")?.click();
+                        const customCue = GfxEngine.ensureGfxState().cues.at(-1);
+                        assert(GfxEngine.getOutputComposition(customCue.outputId).layers.some(l => l.designInstanceId === customCue.designInstanceId), "Creating a cue from the designer composes it in the selected output");
+                        assert(!!GfxEngine.ensureGfxState().timers[customCue.id], "Creating a timer design cue allocates its timer state");
+
+                        // A source still used by a cue cannot be deleted into a dangling-template project.
+                        ViewGfx.openDesigner(blank.id, stage);
+                        stage.querySelector("#btnDesDelTpl")?.click();
+                        assert(GfxEngine.ensureGfxState().customTemplates.some(t => t.id === blank.id), "Designer blocks deletion of a custom source still referenced by a cue");
+
+                        // Removing a composition layer disables Take until the cue is explicitly recomposed.
+                        const program = GfxEngine.getOutputComposition("program");
+                        const customLayer = program.layers.find(l => l.designInstanceId === customCue.designInstanceId);
+                        GfxEngine.removeOutputLayer("program", customLayer.id);
+                        assertEqual(GfxEngine.isCueComposed(customCue), false, "Removed output layer leaves the reusable design uncomposed");
+                        assertEqual(await GfxEngine.takeCue(customCue.id, { skipMediaPool: true }), false, "Uncomposed design cannot take to a stale output slot");
+                        GfxEngine.addOutputLayer("program", customCue.id);
+                        assert(GfxEngine.isCueComposed(customCue), "Re-adding the design restores composition");
+
+                        // Moving an existing design between outputs never leaves duplicate composition records.
+                        const led = GfxEngine.addOutput("LED Wall");
+                        GfxEngine.addOutputLayer(led.id, customCue.id);
+                        assert(!GfxEngine.getOutputComposition("program").layers.some(l => l.designInstanceId === customCue.designInstanceId), "Output reassignment removes the old output layer");
+                        assert(GfxEngine.getOutputComposition(led.id).layers.some(l => l.designInstanceId === customCue.designInstanceId), "Output reassignment creates the target layer");
+
+                        // OUTPUTS Delete is a real CRUD action and migrates cue membership safely.
+                        ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-workflow="outputs"]')?.click();
+                        stage.querySelector(`[data-gfx-select-output="${led.id}"]`)?.click();
+                        assert(!!stage.querySelector("#btnGfxDeleteOutput"), "OUTPUTS exposes Delete for a selected output");
+                        stage.querySelector("#btnGfxDeleteOutput")?.click();
+                        assertEqual(customCue.outputId, "program", "Deleting an output rehomes cues to the remaining output");
+                        assert(GfxEngine.getOutputComposition("program").layers.some(l => l.designInstanceId === customCue.designInstanceId), "Deleted-output migration recreates the cue layer");
+
+                        // Operate transport never offers a no-op timer on timerless designs.
+                        const bug = GfxEngine.getCue("cue_bug_1");
+                        ViewGfx.setSelectedCueId(bug.id);
+                        ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-workflow="operate"]')?.click();
+                        assert(stage.querySelector("#btnGfxOpTimerStart")?.disabled, "Timer Start is disabled when the selected design has no timer");
+                        assert(stage.querySelector("#btnGfxOpTimerStop")?.disabled, "Timer Stop is disabled when the selected design has no timer");
+                        const hadTimer = !!GfxEngine.ensureGfxState().timers[bug.id];
+                        stage.querySelector("#btnGfxOpReset")?.click();
+                        assertEqual(!!GfxEngine.ensureGfxState().timers[bug.id], hadTimer, "Reset does not manufacture a timer for a timerless design");
+
+                        // Next skips hidden invalid records instead of becoming a visible no-op.
+                        const l3 = GfxEngine.getCue("cue_l3_1");
+                        const group = GfxEngine.getFieldGroups(l3)[0];
+                        group.rows.splice(1, 0, { title: "", subtitle: "Incomplete" });
+                        group.stagedRowIndex = 0;
+                        ViewGfx.setSelectedCueId(l3.id);
+                        ViewGfx.render(stage);
+                        stage.querySelector("#btnGfxOpNext")?.click();
+                        assertEqual(group.stagedRowIndex, 2, "OPERATE Next skips invalid required rows");
+
+                        // Per-output renderer choice wins over stale global mode for live webpage updates and OUT.
+                        GfxEngine.updateOutput({ mode: "atemMp" });
+                        GfxEngine.updateOutputTarget("program", { renderer: "webpage" });
+                        assertEqual(GfxEngine.getEffectiveRenderer(l3), "webpage", "Explicit output webpage renderer is honored over legacy global ATEM MP mode");
+                        let snapshots = 0;
+                        const unsub = GfxEngine.subscribe(ev => { if (ev.snapshot) snapshots++; });
+                        await GfxEngine.takeCue(l3.id, { skipMediaPool: true });
+                        GfxEngine.setCueField(l3.id, "title", "Live update");
+                        assert(snapshots >= 2, "Webpage cue take and field update publish live GFX snapshots");
+                        unsub();
+                    }
+                },
+                {
+                    name: "Graphics editor DOM workflow: tools, draft canvas manipulation, layers, properties and runtime binding",
+                    async fn() {
+                        resetFreshProfile();
+                        state.gfx = createDefaultGfxState();
+                        const tpl = GfxEngine.addCustomTemplate({
+                            kind: "visual",
+                            name: "Editor E2E",
+                            elements: [
+                                { id: "editor_shape", name: "Backdrop", kind: "shape", shapeType: "rect", x: 5, y: 5, w: 40, h: 20, bg: "#123456" }
+                            ]
+                        });
+                        const stage = getStage();
+                        ViewGfx.openDesigner(tpl.id, stage);
+                        assert(!!stage.querySelector("[data-gfx-designer]"), "Conventional graphics editor mounts");
+                        assert(stage.querySelectorAll("[data-des-tool]").length >= 6, "Editor exposes select/text/shape/image/timer tools");
+                        assert(!!stage.querySelector(".gfx-designer-tools") && !!stage.querySelector(".gfx-designer-layers") && !!stage.querySelector(".gfx-designer-properties"), "Desktop editor has tools, layers and properties regions");
+
+                        const originalCount = tpl.elements.length;
+                        stage.querySelector('[data-des-tool="text"]')?.click();
+                        assertEqual(stage.querySelectorAll(".gfx-layer-object").length, originalCount + 1, "Text tool creates an object draft through the DOM");
+                        assertEqual(tpl.elements.length, originalCount + 1, "Autosave publishes source edits immediately");
+                        assert(GfxEngine.ensureGfxState().cues.some(c => c.templateId === tpl.id), "Opening a new custom source auto-creates a linked Design instance");
+                        assert(stage.querySelector('[data-des-px="x"]')?.previousSibling?.textContent?.includes("position") || stage.textContent.includes("X position"), "Properties show human-readable X position");
+                        assert(stage.querySelector("[data-des-font-family]"), "Text properties expose a friendly font family picker");
+                        assert(stage.querySelector('[data-des-prop="fontSize"]')?.type === "number", "Font size uses an understandable numeric control");
+                        assert(stage.querySelector('[data-des-prop="color"]')?.type === "color", "Text color defaults to a color picker");
+                        const advanced = stage.querySelector(".gfx-prop-advanced");
+                        assert(advanced && advanced.open === false, "Advanced raw CSS section starts collapsed");
+                        const defaultVisibleRaw = advanced.querySelector('[data-des-prop="bg"]');
+                        assert(defaultVisibleRaw && advanced.contains(defaultVisibleRaw), "Raw CSS compatibility controls are isolated inside Advanced");
+                        assert(!stage.querySelector(".gfx-designer-properties").firstElementChild?.textContent?.includes("var(--gfx-text)"), "Raw CSS variables are not shown as default property values");
+
+                        const dynamicToggle = stage.querySelector("[data-des-dynamic-toggle]");
+                        assert(dynamicToggle && !dynamicToggle.checked, "New Text starts as visual-only");
+                        dynamicToggle.checked = true;
+                        dynamicToggle.dispatchEvent(new Event("change", { bubbles: true }));
+                        const generatedId = stage.querySelector(".gfx-runtime-id code")?.textContent;
+                        assert(generatedId && generatedId.length > 8, "Dynamic data toggle generates a stable field ID");
+                        const runtimeName = stage.querySelector("[data-des-runtime-name]");
+                        runtimeName.value = "Speaker display";
+                        runtimeName.dispatchEvent(new Event("input", { bubbles: true }));
+                        assert(!stage.querySelector('[data-gfx-config-tab="channel"]'), "Design properties do not expose Configure/output workflows");
+                        stage.querySelector("#btnDesApply")?.click();
+
+                        let text = tpl.elements.find(el => el.fieldKey === generatedId);
+                        assert(text && text.runtime === true && text.runtimeName === "Speaker display", "Apply serializes simple runtime metadata");
+                        const cue = GfxEngine.addCue(tpl.id, { fields: { [generatedId]: "Alex Rivera" } });
+                        assertEqual(cue.fieldRuntime[generatedId], true, "Design instance inherits runtime field exposure");
+                        const runtimeSummary = AtemBridge.buildStudioSummary().gfx.cues.find(c => c.id === cue.id).runtimeFields.find(f => f.key === generatedId);
+                        assert(runtimeSummary && runtimeSummary.label === "Speaker display" && runtimeSummary.runtime, "Remote summary exposes display name and runtime metadata");
+
+                        ViewGfx.openDesigner(tpl.id, stage);
+                        const shapeRow = stage.querySelector('[data-des-el="editor_shape"]');
+                        const textRowForMulti = stage.querySelector(`[data-des-el="${text.id}"]`);
+                        shapeRow?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+                        textRowForMulti?.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
+                        assertEqual(stage.querySelectorAll(".gfx-layer-object.active").length, 2, "Shift-click selects a layer set");
+                        assert(!stage.querySelector("#btnDesGroup")?.disabled, "Multiple selection enables Group");
+                        stage.querySelector("#btnDesGroup")?.click();
+                        const grouped = GfxEngine.ensureGfxState().customTemplates.find(t => t.id === tpl.id).elements;
+                        const groupedIds = grouped.filter(el => el.id === "editor_shape" || el.id === text.id);
+                        assert(groupedIds.length === 2 && groupedIds[0].groupId && groupedIds[0].groupId === groupedIds[1].groupId, "Group assigns serializable shared group metadata");
+
+                        const opacity = stage.querySelector('[data-des-prop="opacityPct"]');
+                        opacity.value = "64";
+                        opacity.dispatchEvent(new Event("input", { bubbles: true }));
+                        const batched = GfxEngine.ensureGfxState().customTemplates.find(t => t.id === tpl.id).elements;
+                        assert(batched.filter(el => groupedIds.some(g => g.id === el.id) && el.opacity === 0.64).length === 2, "Batch property edit applies to the selected set");
+
+                        const overlay = stage.querySelector("#gfxDesignerOverlay");
+                        const frameRect = stage.querySelector("#gfxDesignerStageFrame").getBoundingClientRect();
+                        overlay.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 20, clientX: frameRect.left + frameRect.width * .01, clientY: frameRect.top + frameRect.height * .01 }));
+                        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 20, clientX: frameRect.left + frameRect.width * .95, clientY: frameRect.top + frameRect.height * .95 }));
+                        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 20 }));
+                        assert(stage.querySelectorAll(".gfx-layer-object.active").length >= 2, "Marquee drag selects objects intersecting its rectangle");
+
+                        ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-workflow="configure"]')?.click();
+                        ViewGfx.openDesigner(tpl.id, stage);
+                        const autoSaved = GfxEngine.getTemplate(tpl.id).elements.find(el => el.id === "editor_shape");
+                        assertEqual(autoSaved.opacity, 0.64, "Navigating through workspaces autosaves designer draft edits");
+
+                        const textRow = stage.querySelector(`[data-des-el="${text.id}"]`);
+                        textRow?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+                        const xInput = stage.querySelector('[data-des-px="x"]');
+                        const oldX = Number(xInput.value);
+                        xInput.value = String(oldX + 48);
+                        xInput.dispatchEvent(new Event("change", { bubbles: true }));
+                        const box = stage.querySelector(`[data-des-drag="${text.id}"]`);
+                        const boxRect = box.getBoundingClientRect();
+                        box.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 7, clientX: boxRect.left + 4, clientY: boxRect.top + 4 }));
+                        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 7, clientX: boxRect.left + 28, clientY: boxRect.top + 14 }));
+                        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 7 }));
+                        const visibleBox = stage.querySelector(`[data-des-drag="${text.id}"]`);
+                        assert(!!visibleBox && visibleBox.style.left !== `${Number(text.x)}%`, "Pointer drag updates the draft canvas geometry");
+
+                        const handle = stage.querySelector(`[data-des-resize^="${text.id}:"]`);
+                        const handleRect = handle.getBoundingClientRect();
+                        handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 8, clientX: handleRect.left, clientY: handleRect.top }));
+                        window.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 8, clientX: handleRect.left + 35, clientY: handleRect.top + 22 }));
+                        window.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 8 }));
+                        assert(!!stage.querySelector(`[data-des-drag="${text.id}"]`), "Resize handles remain connected to the selected object");
+
+                        stage.querySelector(`[data-des-lock="${text.id}"]`)?.click();
+                        stage.querySelector(`[data-des-visible="${text.id}"]`)?.click();
+                        stage.querySelector("#btnDesApply")?.click();
+                        text = tpl.elements.find(el => el.fieldKey === generatedId);
+                        assertEqual(text.locked, true, "Layer lock persists from the UI");
+                        assertEqual(text.visible, false, "Layer visibility persists from the UI");
+
+                        const layerCount = stage.querySelectorAll(".gfx-layer-object").length;
+                        stage.querySelector(`[data-des-duplicate="${text.id}"]`)?.click();
+                        assertEqual(stage.querySelectorAll(".gfx-layer-object").length, layerCount + 1, "Layer duplicate creates a new ordered object");
+                        const copyDelete = stage.querySelectorAll("[data-des-delete]")[0];
+                        copyDelete?.click();
+                        assertEqual(stage.querySelectorAll(".gfx-layer-object").length, layerCount, "Layer delete removes the duplicated object");
+                        stage.querySelector("#btnDesApply")?.click();
+
+                        const beforeReorder = tpl.elements.map(el => el.id);
+                        const reorderButton = [...stage.querySelectorAll("[data-des-layer-up]")].find(btn => Number(btn.dataset.desLayerUp) < tpl.elements.length - 1);
+                        reorderButton?.click();
+                        stage.querySelector("#btnDesApply")?.click();
+                        assert(JSON.stringify(tpl.elements.map(el => el.id)) !== JSON.stringify(beforeReorder), "Layer reorder updates z-order in template state");
+
+                        ViewGfx.openDesigner(tpl.id, stage);
+                        stage.querySelector(`[data-des-el="${text.id}"]`)?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+                        stage.querySelector(`[data-des-lock="${text.id}"]`)?.click();
+                        const disableDynamic = stage.querySelector("[data-des-dynamic-toggle]");
+                        disableDynamic.checked = false;
+                        disableDynamic.dispatchEvent(new Event("change", { bubbles: true }));
+                        stage.querySelector("#btnDesApply")?.click();
+                        text = tpl.elements.find(el => el.id === text.id);
+                        assertEqual(text.fieldKey, generatedId, "Disabling dynamic data preserves the stable field ID");
+                        assertEqual(text.runtime, false, "Disabling dynamic data removes runtime exposure");
+                        const compact = JSON.parse(HistoryManager.captureCompactState());
+                        const restored = compact.gfx.customTemplates.find(t => t.id === tpl.id).elements.find(el => el.id === text.id);
+                        assert(restored && restored.fieldKey === generatedId && restored.runtime === false, "Runtime metadata survives persisted compact state");
+                        ViewGfx.setSelectedCueId(cue.id);
+                        ViewGfx.render(stage);
+                        stage.querySelector('[data-gfx-workflow="configure"]')?.click();
+                        stage.querySelector('[data-gfx-config-tab="fields"]')?.click();
+                        assert(!stage.querySelector(`[data-gfx-field="${generatedId}"]`), "Disabled dynamic field is absent from Configure runtime fields");
+                        const disabledSummary = AtemBridge.buildStudioSummary().gfx.cues.find(c => c.id === cue.id).runtimeFields.find(field => field.key === generatedId);
+                        assert(disabledSummary && disabledSummary.runtime === false, "Remote summary preserves the stable field with runtime disabled");
+                        assert(GfxEngine.renderCueHtml(cue).html.includes(`data-gfx-cue="${cue.id}"`), "Updated custom source remains render-compatible");
                     }
                 }
             ]

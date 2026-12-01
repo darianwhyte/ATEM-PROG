@@ -399,6 +399,8 @@ function logoImgHtml(theme, cls = "gfx-logo-img") {
 // SELF-CONTAINED 1920x1080 BROADCAST CSS (Shared by Stage, Path A, Path B)
 // =========================================================================
 export const GFX_BASE_CSS = `
+@keyframes gfx-scroll-left { from { translate: 100% 0; } to { translate: -100% 0; } }
+@keyframes gfx-pulse { 0%,100% { opacity: 1; } 50% { opacity: .55; } }
 .gfx-stage-root {
     position: relative;
     width: 1920px;
@@ -1338,6 +1340,7 @@ export function canPrebakeCue(cue, tpl = null) {
 
 export function extractTemplateFields(tpl) {
     const tokens = new Set();
+    const runtimeMeta = new Map();
     let hasTimer = false;
     const scanText = (str) => {
         String(str || "").replace(/\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}/g, (_, tok) => {
@@ -1352,21 +1355,31 @@ export function extractTemplateFields(tpl) {
     } else {
         (tpl?.elements || []).forEach(el => {
             if (el.kind === "timer") hasTimer = true;
-            if (el.fieldKey && !el.fieldKey.startsWith("_")) tokens.add(el.fieldKey);
+            if (el.fieldKey && !el.fieldKey.startsWith("_")) {
+                tokens.add(el.fieldKey);
+                runtimeMeta.set(el.fieldKey, el);
+            }
             scanText(el.text);
         });
     }
-    const fields = [...tokens].map(k => ({
+    const fields = [...tokens].map(k => {
+        const meta = runtimeMeta.get(k);
+        return {
         key: k,
-        label: k.replace(/([A-Z])/g, " $1").replace(/[_-]+/g, " ").replace(/^\w/, c => c.toUpperCase()),
-        type: "text"
-    }));
+        label: meta?.runtimeName || k.replace(/([A-Z])/g, " $1").replace(/[_-]+/g, " ").replace(/^\w/, c => c.toUpperCase()),
+        type: meta?.fieldType || "text",
+        runtime: meta ? meta.runtime !== false : true,
+        showInOperate: meta?.showInOperate !== false
+        };
+    });
     const existingDefaults = tpl?.defaults || {};
     const defaults = {};
     fields.forEach(fd => {
-        defaults[fd.key] = existingDefaults[fd.key] !== undefined ? existingDefaults[fd.key] : fd.label;
+        defaults[fd.key] = existingDefaults[fd.key] !== undefined
+            ? existingDefaults[fd.key]
+            : (runtimeMeta.get(fd.key)?.kind === "image" ? "" : fd.label);
     });
-    const listFields = fields.map(fd => ({ key: fd.key, label: fd.label }));
+    const listFields = fields.filter(fd => fd.runtime !== false).map(fd => ({ key: fd.key, label: fd.label }));
     return { fields, defaults, listFields, hasTimer };
 }
 
@@ -1377,29 +1390,42 @@ function buildElementStyleString(el) {
     const borderCss = Number(el.borderWidth) > 0 ? `${Number(el.borderWidth)}px solid ${escapeHtml(el.borderColor || "rgba(255,255,255,0.2)")}` : "";
     return [
         `position:absolute`, `left:${x}%`, `top:${y}%`, `width:${w}%`, `height:${h}%`,
+        Number(el.rotation || 0) ? `transform:rotate(${Number(el.rotation)}deg)` : "",
+        el.shadowBlur ? `box-shadow:0 ${Math.max(1, Number(el.shadowBlur) / 4)}px ${Number(el.shadowBlur)}px rgba(0,0,0,.45)` : "",
+        el.cropInset ? `clip-path:inset(${Number(el.cropInset)}%)` : "",
         bgVal ? `background:${escapeHtml(bgVal)}` : "",
         el.color ? `color:${escapeHtml(el.color)}` : "",
         el.fontSize ? `font-size:${Number(el.fontSize)}px` : "",
+        el.fontFamily ? `font-family:${escapeHtml(el.fontFamily)}` : "",
         el.fontWeight ? `font-weight:${escapeHtml(el.fontWeight)}` : "",
         el.textAlign ? `text-align:${escapeHtml(el.textAlign)}` : "",
+        el.uppercase ? `text-transform:uppercase` : "",
+        el.wrap === false ? `white-space:nowrap` : `white-space:normal`,
+        el.shrinkToFit ? `font-stretch:condensed;overflow:hidden` : "",
+        el.autoSize ? `width:max-content;height:max-content;min-width:1px;min-height:1px` : "",
+        el.continuousAnimation === "scroll-left" ? `animation:gfx-scroll-left 12s linear infinite` : el.continuousAnimation === "pulse" ? `animation:gfx-pulse 1.8s ease-in-out infinite` : "",
         `display:flex`, `align-items:center`,
         el.textAlign === "center" ? "justify-content:center" : el.textAlign === "right" ? "justify-content:flex-end" : "justify-content:flex-start",
         `border-radius:${radius}`,
         borderCss ? `border:${borderCss}` : "",
         el.opacity !== undefined && Number(el.opacity) < 1 ? `opacity:${Number(el.opacity)}` : "",
-        el.padding ? `padding:${escapeHtml(el.padding)}` : ""
+        el.padding ? `padding:${escapeHtml(el.padding)}` : "",
+        el.style ? escapeHtml(String(el.style).replace(/[<>]/g, "")) : ""
     ].filter(Boolean).join("; ");
 }
 
 function renderCustomVisualTemplate(tpl, f, theme) {
     const els = Array.isArray(tpl.elements) ? tpl.elements : [];
-    return els.map(el => {
+    const fonts = els.filter(el => el.fontName && el.fontDataUrl).map(el =>
+        `@font-face{font-family:'${escapeHtml(el.fontName)}';src:url('${escapeHtml(el.fontDataUrl)}') format('woff2');font-display:swap;}`
+    ).join("");
+    return `${fonts ? `<style>${fonts}</style>` : ""}${els.filter(el => el.visible !== false).map(el => {
         const st = buildElementStyleString(el);
 
         if (el.kind === "shape") return `<div style="${st}"></div>`;
         if (el.kind === "image") {
             const src = f[el.fieldKey] || theme?.logoDataUrl || el.src || "";
-            return src ? `<img src="${escapeHtml(src)}" alt="" style="${st};object-fit:contain;" />` : "";
+            return src ? `<img src="${escapeHtml(src)}" alt="" style="${st};object-fit:${el.objectFit === "cover" ? "cover" : "contain"};" />` : "";
         }
         if (el.kind === "timer") {
             const statusCls = f._timerOver ? "is-over" : (f._timerLow ? "is-low" : (f._timerWarn ? "is-warn" : ""));
@@ -1408,7 +1434,7 @@ function renderCustomVisualTemplate(tpl, f, theme) {
         const rawText = escapeHtml(String(el.text || "")).replace(/\{\{\s*([a-zA-Z0-9_.\-]+)\s*\}\}/g, (_, k) => escapeHtml(f[k] ?? ""));
         const fAttr = el.fieldKey ? `data-gfx-field="${escapeHtml(el.fieldKey)}"` : "";
         return `<div style="${st}" ${fAttr}>${rawText}</div>`;
-    }).join("");
+    }).join("")}`;
 }
 
 export function convertVisualTemplateToHtml(tpl) {

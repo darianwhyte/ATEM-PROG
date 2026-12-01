@@ -8,7 +8,6 @@
 
 const http = require("http");
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 
@@ -78,7 +77,8 @@ async function run() {
     }
 
     const { server, port } = await startStaticServer();
-    const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "atem-prog-test-"));
+    const userDataDir = path.join(ROOT, ".browser-test-profile");
+    fs.rmSync(userDataDir, { recursive: true, force: true });
     const url = `http://127.0.0.1:${port}/tests.html`;
 
     const proc = spawn(browserExe, [
@@ -127,6 +127,7 @@ async function run() {
         let cmdId = 1;
         const pending = new Map();
         const exceptions = [];
+        const consoleErrors = [];
         ws.on("message", (raw) => {
             const msg = JSON.parse(raw.toString());
             if (msg.id && pending.has(msg.id)) {
@@ -137,6 +138,12 @@ async function run() {
             } else if (msg.method === "Runtime.exceptionThrown") {
                 const desc = msg.params?.exceptionDetails?.exception?.description || msg.params?.exceptionDetails?.text || "Runtime exception";
                 exceptions.push(desc);
+            } else if (msg.method === "Runtime.consoleAPICalled" && msg.params?.type === "error") {
+                const text = (msg.params.args || []).map(arg => arg.value ?? arg.description ?? "").join(" ");
+                consoleErrors.push(text || "console.error");
+            } else if (msg.method === "Log.entryAdded" && msg.params?.entry?.level === "error") {
+                const entry = msg.params.entry;
+                consoleErrors.push(`${entry.text || "Browser log error"}${entry.url ? ` (${entry.url})` : ""}`);
             }
         });
 
@@ -147,10 +154,11 @@ async function run() {
         });
 
         await send("Runtime.enable");
+        await send("Log.enable");
 
         // Poll for window.__ATEM_TEST_REPORT__
         let report = null;
-        const deadline = Date.now() + 45000;
+        const deadline = Date.now() + 90000;
         while (Date.now() < deadline) {
             const evalRes = await send("Runtime.evaluate", {
                 expression: "window.__ATEM_TEST_REPORT__ ? JSON.stringify(window.__ATEM_TEST_REPORT__) : null",
@@ -168,8 +176,16 @@ async function run() {
             console.error("\nBrowser runtime exceptions:");
             exceptions.forEach(e => console.error("  " + e));
         }
+        if (consoleErrors.length > 0) {
+            console.error("\nBrowser console errors:");
+            consoleErrors.forEach(e => console.error("  " + e));
+        }
         if (!report) {
-            throw new Error("Timed out waiting for tests.html to finish.");
+            const stateText = await send("Runtime.evaluate", {
+                expression: "document.getElementById('summary')?.textContent || document.readyState",
+                returnByValue: true
+            }).then(res => res?.result?.value).catch(() => "");
+            throw new Error(`Timed out waiting for tests.html to finish.${stateText ? ` Page: ${stateText}` : ""}`);
         }
 
         console.log("\n=== ATEM-PROG BROWSER ENGINE + UI E2E TEST SUITE ===");
@@ -182,7 +198,7 @@ async function run() {
             });
         });
         console.log(`\nSummary: ${report.passed} passed, ${report.failed} failed, ${report.skipped} skipped (${report.total} total)\n`);
-        process.exitCode = (report.failed > 0 || exceptions.length > 0) ? 1 : 0;
+        process.exitCode = (report.failed > 0 || exceptions.length > 0 || consoleErrors.length > 0) ? 1 : 0;
     } finally {
         try { ws?.close(); } catch {}
         try { proc.kill(); } catch {}

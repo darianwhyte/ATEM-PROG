@@ -201,6 +201,7 @@ function parseOscFeedbackEnv(raw) {
 }
 
 let latestStudioState = null;
+let latestRemoteGfxOutputs = [];
 let latestGfxState = null;
 let latestGfxData = {};
 let latestFeedbackVars = buildFeedbackVariables(null, { connected: false, ip: "", product: "" });
@@ -560,6 +561,13 @@ async function handleHttpRequest(req, res) {
             const lanIps = HOST === "0.0.0.0"
                 ? lanInterfaces
                 : lanInterfaces.filter(item => item.address === HOST);
+            const gfxOutputSource = latestStudioState?.gfx?.outputs || latestRemoteGfxOutputs;
+            const gfxOutputs = gfxOutputSource.map(output => ({
+                id: String(output?.id || ""),
+                name: String(output?.name || output?.id || "GFX Output"),
+                renderer: output?.renderer || "webpage",
+                bgMode: output?.bgMode || "transparent"
+            })).filter(output => output.id);
             const payload = {
                 ok: true,
                 version: BRIDGE_VERSION,
@@ -571,10 +579,17 @@ async function handleHttpRequest(req, res) {
                 uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
                 clients: wss ? wss.clients.size : 0,
                 atem: getAtemStatusSummary(),
+                gfx: { outputs: gfxOutputs },
+                session: {
+                    authEnabled: !!authInfo.enabled,
+                    authenticated: !!authCheck.authenticated,
+                    localhost: !!authCheck.isLocal
+                },
                 health: buildHealthPayload(),
                 urls: {
                     local: `http://127.0.0.1:${PORT}/`,
                     launcher: `http://127.0.0.1:${PORT}/launcher.html`,
+                    remotesLocal: `http://127.0.0.1:${PORT}/remotes`,
                     remoteLocal: `http://127.0.0.1:${PORT}/remote.html`,
                     gfxLocal: `http://127.0.0.1:${PORT}/gfx`,
                     variables: `http://127.0.0.1:${PORT}/api/variables`,
@@ -585,7 +600,9 @@ async function handleHttpRequest(req, res) {
                         ip: item.address,
                         studio: `http://${item.address}:${PORT}/${tokenHash}`,
                         remote: `http://${item.address}:${PORT}/remote.html${tokenHash}`,
-                        gfx: `http://${item.address}:${PORT}/gfx${tokenHash}`
+                        gfx: `http://${item.address}:${PORT}/gfx${tokenHash}`,
+                        launcher: `http://${item.address}:${PORT}/launcher.html${tokenHash}`,
+                        remotes: `http://${item.address}:${PORT}/remotes${tokenHash}`
                     }))
                 },
                 logs: serviceLogs.slice(-30)
@@ -684,7 +701,13 @@ async function handleHttpRequest(req, res) {
             return;
         }
 
-        const relPath = reqPath === "/" ? "ATEM-PROG.html" : reqPath === "/gfx" ? "gfx-output.html" : reqPath.replace(/^\/+/, "");
+        const relPath = reqPath === "/"
+            ? "ATEM-PROG.html"
+            : reqPath === "/gfx"
+                ? "gfx-output.html"
+                : (reqPath === "/remotes" || reqPath === "/remotes/")
+                    ? "remotes.html"
+                    : reqPath.replace(/^\/+/, "");
         const resolved = path.resolve(APP_ROOT, relPath);
 
         // Strictly prevent escaping APP_ROOT or serving bridge/node_modules (case-insensitive on Win/macOS)
@@ -999,6 +1022,22 @@ async function handleCommand(ws, msg) {
         return;
     }
 
+    if (cmd === "publishRemoteCatalog") {
+        if (!ws._isLocal) {
+            ws.send(JSON.stringify({ type: "error", message: "Forbidden: remote page catalog can only be published from localhost." }));
+            return;
+        }
+        latestRemoteGfxOutputs = Array.isArray(msg.outputs)
+            ? msg.outputs.slice(0, 64).map(output => ({
+                id: String(output?.id || "").slice(0, 128),
+                name: String(output?.name || output?.id || "GFX Output").slice(0, 128),
+                renderer: output?.renderer || "webpage",
+                bgMode: output?.bgMode || "transparent"
+            })).filter(output => output.id)
+            : [];
+        return;
+    }
+
     if (cmd === "actionResult" && msg.reqId) {
         const entry = pendingActionAcks.get(msg.reqId);
         if (entry) {
@@ -1156,7 +1195,7 @@ if (require.main === module) {
         addLog(`ATEM-PROG Service online on ${HOST}:${PORT} (Launcher: /launcher.html · Remote: /remote.html)`);
         getLanIPv4Addresses().forEach(item => {
             if (HOST === "0.0.0.0" || item.address === HOST) {
-                addLog(`LAN access (${item.iface}): http://${item.address}:${PORT}/remote.html`);
+                addLog(`Remote Access (${item.iface}): http://${item.address}:${PORT}/remotes`);
             }
         });
     });

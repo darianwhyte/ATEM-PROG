@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>ATEM-PROG Remote Access</title>
+    <link rel="icon" type="image/svg+xml" href="assets/atem-prog-icon.svg">
+    <link rel="stylesheet" href="style.css">
+    <style>
+        body { overflow-y:auto; }
+        .remote-hub { max-width:820px; margin:0 auto; padding:18px; display:flex; flex-direction:column; gap:14px; }
+        .remote-hero, .remote-card { padding:14px; border-radius:var(--radius-lg); background:var(--bg-surface); border:1px solid var(--border); }
+        .remote-hero { background:linear-gradient(135deg,rgba(56,189,248,.16),var(--bg-surface) 65%); }
+        .remote-list { display:flex; flex-direction:column; gap:8px; }
+        .remote-item { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:10px; border-radius:var(--radius-sm); background:var(--bg-elevated); border:1px solid var(--border); }
+        .remote-item-main { min-width:0; flex:1; }
+        .remote-actions { display:flex; flex-wrap:wrap; gap:5px; justify-content:flex-end; }
+        .remote-censored { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .remote-auth { min-height:100vh; display:none; align-items:center; justify-content:center; padding:18px; background:var(--bg); }
+        .remote-auth-card { width:min(430px,100%); padding:18px; border-radius:var(--radius-lg); background:var(--bg-surface); border:1px solid var(--border); }
+        .qr-overlay { position:fixed; inset:0; z-index:50; display:none; align-items:center; justify-content:center; padding:18px; background:rgba(0,0,0,.75); }
+        .qr-dialog { width:min(680px,100%); max-height:90vh; overflow:auto; padding:16px; border-radius:var(--radius-lg); background:var(--bg-surface); }
+        .qr-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; }
+        .qr-card { display:flex; flex-direction:column; align-items:center; gap:8px; padding:12px; border-radius:8px; background:var(--bg-elevated); }
+        .qr-card svg { width:min(250px,100%); height:auto; }
+        @media (max-width:560px) {
+            .remote-hub { padding:10px; }
+            .remote-item { align-items:flex-start; flex-direction:column; }
+            .remote-actions { width:100%; justify-content:flex-start; }
+        }
+    </style>
+</head>
+<body>
+<div id="hub" class="remote-hub" style="display:none;">
+    <section class="remote-hero">
+        <div class="field-row" style="justify-content:space-between; flex-wrap:wrap; gap:10px;">
+            <div>
+                <strong style="font-size:18px;">ATEM-PROG Remote Access</strong>
+                <div class="muted" style="font-size:12px; margin-top:4px;">Open control rooms, touch switcher and every configured GFX output from one place.</div>
+            </div>
+            <span class="badge" id="hubStatus">Connecting...</span>
+        </div>
+    </section>
+    <section class="remote-card">
+        <div class="muted" style="font-size:10px;">Bridge base URL</div>
+        <div id="hubBase" class="mono" style="font-size:13px; overflow-wrap:anywhere;">--</div>
+        <div id="hubWarning" style="margin-top:8px;"></div>
+    </section>
+    <section class="remote-card">
+        <div class="field-row" style="justify-content:space-between;">
+            <strong>Available pages</strong>
+            <button class="btn btn-xs" id="btnRefreshHub">↻ Refresh</button>
+        </div>
+        <div id="hubList" class="remote-list" style="margin-top:10px;"></div>
+    </section>
+</div>
+
+<div id="authScreen" class="remote-auth">
+    <div class="remote-auth-card">
+        <strong style="font-size:17px;">Bridge Access Token Required</strong>
+        <p class="muted" style="font-size:12px;">Enter the LAN access token from the host Launcher. It is exchanged for a secure HttpOnly browser session cookie and will not remain in the address bar.</p>
+        <input type="password" id="authToken" class="mono" placeholder="Enter LAN Access Token..." style="width:100%; padding:11px; box-sizing:border-box;">
+        <div id="authError" style="color:var(--pgm-text); font-size:12px; margin-top:8px; display:none;"></div>
+        <button class="btn btn-primary" id="btnHubAuth" style="width:100%; min-height:42px; margin-top:10px;">Connect</button>
+    </div>
+</div>
+
+<div class="qr-overlay" id="hubQr" role="dialog" aria-modal="true" aria-label="QR code">
+    <div class="qr-dialog">
+        <div class="field-row" style="justify-content:space-between;">
+            <strong id="hubQrTitle">Remote link</strong>
+            <button class="btn btn-xs btn-ghost" id="btnCloseQr">✕</button>
+        </div>
+        <div id="hubQrGrid" class="qr-grid" style="margin-top:12px;"></div>
+        <p class="muted" style="font-size:11px;">Generated offline on this device. Token-bearing fragments are consumed into HttpOnly cookies by the target page.</p>
+    </div>
+</div>
+
+<script src="js/remote-access.js"></script>
+<script>
+    const hub = document.getElementById("hub");
+    const authScreen = document.getElementById("authScreen");
+    let lastStatus = null;
+    let sessionLinkToken = "";
+
+    function esc(value) {
+        return String(value ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+    }
+
+    async function establishSession(token) {
+        const response = await fetch("/api/auth/session", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ token: String(token || "").trim() })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(data.error || "Invalid bridge access token.");
+    }
+
+    function showAuth(error = "") {
+        hub.style.display = "none";
+        authScreen.style.display = "flex";
+        const el = document.getElementById("authError");
+        el.textContent = error;
+        el.style.display = error ? "block" : "none";
+    }
+
+    async function copyUrl(url, button) {
+        await navigator.clipboard?.writeText(url);
+        const old = button.textContent;
+        button.textContent = "Copied!";
+        setTimeout(() => { button.textContent = old; }, 1200);
+    }
+
+    function showQr(entry) {
+        const links = [{ label: entry.isPair ? "Fill" : entry.label, url: entry.url }];
+        if (entry.pairUrl) links.push({ label: "Key", url: entry.pairUrl });
+        document.getElementById("hubQrTitle").textContent = entry.label;
+        const grid = document.getElementById("hubQrGrid");
+        grid.innerHTML = links.map(link => `<div class="qr-card">${RemoteAccess.qrToSvg(link.url, { size:260 })}<strong>${esc(link.label)}</strong><button class="btn btn-xs" data-copy="${esc(link.url)}">Copy URL</button></div>`).join("");
+        grid.querySelectorAll("[data-copy]").forEach(btn => btn.addEventListener("click", () => copyUrl(btn.dataset.copy, btn)));
+        document.getElementById("hubQr").style.display = "flex";
+    }
+
+    function renderEntries(status) {
+        const base = RemoteAccess.selectRemoteBase(status, location.origin);
+        const entries = RemoteAccess.enumerateRemoteEntries({
+            baseUrl: base.origin,
+            outputs: status.gfx?.outputs || [],
+            token: sessionLinkToken || status.auth?.token || "",
+            authEnabled: !!status.auth?.enabled
+        });
+        document.getElementById("hubBase").textContent = base.origin;
+        const badge = document.getElementById("hubStatus");
+        badge.textContent = `${base.iface || "LAN"} · ${status.auth?.enabled ? "Authenticated" : "Open LAN"}`;
+        badge.className = `badge ${status.auth?.enabled ? "green" : "cyan"}`;
+        const warning = document.getElementById("hubWarning");
+        warning.innerHTML = base.loopback
+            ? '<div class="remote-warning">This bridge is currently using a loopback URL. Connect the host to Wi-Fi/LAN for device access.</div>'
+            : "";
+        const list = document.getElementById("hubList");
+        list.innerHTML = entries.map((entry, index) => `
+            <article class="remote-item">
+                <div class="remote-item-main">
+                    <div class="muted" style="font-size:10px;">${esc(entry.group)}</div>
+                    <strong>${esc(entry.label)}</strong>
+                    <div class="muted" style="font-size:10px;">${esc(entry.description || "")}</div>
+                    <div class="mono muted remote-censored" style="font-size:10px; margin-top:3px;" title="${esc(RemoteAccess.censorUrl(entry.url))}">${esc(RemoteAccess.censorUrl(entry.url))}</div>
+                </div>
+                <div class="remote-actions">
+                    <button class="btn btn-xs btn-primary" data-open="${index}">Open</button>
+                    <button class="btn btn-xs" data-copy="${index}">${entry.isPair ? "Copy Fill" : "Copy"}</button>
+                    ${entry.pairUrl ? `<button class="btn btn-xs" data-open-key="${index}">Open Key</button><button class="btn btn-xs" data-copy-key="${index}">Copy Key</button>` : ""}
+                    <button class="btn btn-xs btn-accent-soft" data-qr="${index}">QR</button>
+                </div>
+            </article>
+        `).join("");
+        list.querySelectorAll("[data-open]").forEach(btn => btn.addEventListener("click", () => window.open(entries[Number(btn.dataset.open)].url, "_blank")));
+        list.querySelectorAll("[data-open-key]").forEach(btn => btn.addEventListener("click", () => window.open(entries[Number(btn.dataset.openKey)].pairUrl, "_blank")));
+        list.querySelectorAll("[data-copy]").forEach(btn => btn.addEventListener("click", () => copyUrl(entries[Number(btn.dataset.copy)].url, btn)));
+        list.querySelectorAll("[data-copy-key]").forEach(btn => btn.addEventListener("click", () => copyUrl(entries[Number(btn.dataset.copyKey)].pairUrl, btn)));
+        list.querySelectorAll("[data-qr]").forEach(btn => btn.addEventListener("click", () => showQr(entries[Number(btn.dataset.qr)])));
+    }
+
+    async function loadHub() {
+        const response = await fetch("/api/status", { credentials: "same-origin" });
+        if (response.status === 401 || response.status === 403) {
+            showAuth();
+            return false;
+        }
+        if (!response.ok) throw new Error(`Bridge returned HTTP ${response.status}`);
+        lastStatus = await response.json();
+        authScreen.style.display = "none";
+        hub.style.display = "flex";
+        renderEntries(lastStatus);
+        return true;
+    }
+
+    document.getElementById("btnHubAuth").addEventListener("click", async () => {
+        const button = document.getElementById("btnHubAuth");
+        button.disabled = true;
+        try {
+            await establishSession(document.getElementById("authToken").value);
+            sessionLinkToken = document.getElementById("authToken").value.trim();
+            document.getElementById("authToken").value = "";
+            await loadHub();
+        } catch (error) {
+            showAuth(error.message || "Authentication failed.");
+        } finally {
+            button.disabled = false;
+        }
+    });
+    document.getElementById("authToken").addEventListener("keydown", event => {
+        if (event.key === "Enter") document.getElementById("btnHubAuth").click();
+    });
+    document.getElementById("btnRefreshHub").addEventListener("click", () => loadHub().catch(() => showAuth("Bridge is offline or unreachable.")));
+    document.getElementById("btnCloseQr").addEventListener("click", () => { document.getElementById("hubQr").style.display = "none"; });
+    document.getElementById("hubQr").addEventListener("click", event => { if (event.target.id === "hubQr") event.currentTarget.style.display = "none"; });
+
+    (async () => {
+        try {
+            const pending = RemoteAccess.consumeAuthFragment(location, history).token;
+            if (pending) {
+                await establishSession(pending);
+                sessionLinkToken = pending;
+            }
+            await loadHub();
+        } catch (error) {
+            showAuth(error.message || "Unable to connect to the bridge.");
+        }
+    })();
+</script>
+</body>
+</html>

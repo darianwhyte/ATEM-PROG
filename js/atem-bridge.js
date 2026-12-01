@@ -131,22 +131,10 @@ const AtemBridge = (() => {
     }
 
     function consumeHashToken() {
-        try {
-            if (typeof location === "undefined" || !location.hash) return "";
-            const rawHash = location.hash.replace(/^#/, "");
-            const params = new URLSearchParams(rawHash);
-            const hTok = (params.get("token") || "").trim();
-            if (!hTok) return "";
-            params.delete("token");
-            const rem = params.toString();
-            const cleanUrl = location.pathname + (location.search || "") + (rem ? `#${rem}` : "");
-            if (typeof history !== "undefined" && typeof history.replaceState === "function") {
-                history.replaceState(null, "", cleanUrl);
-            }
-            return hTok;
-        } catch {
-            return "";
+        if (typeof RemoteAccess !== "undefined") {
+            return RemoteAccess.consumeAuthFragment(location, history).token;
         }
+        return "";
     }
 
     async function establishSession(token) {

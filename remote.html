@@ -205,23 +205,12 @@
     </div>
 </div>
 
+<script src="js/remote-access.js"></script>
 <script>
     const THEMES = ["dark", "light", "contrast"];
     const PREFS_KEY = "atemProg_remotePrefs_v2";
 
-    let pendingHashToken = "";
-    try {
-        if (location.hash) {
-            const p = new URLSearchParams(location.hash.replace(/^#/, ""));
-            const qt = (p.get("token") || "").trim();
-            if (qt) {
-                pendingHashToken = qt;
-                p.delete("token");
-                const rem = p.toString();
-                history.replaceState?.(null, "", location.pathname + (location.search || "") + (rem ? `#${rem}` : ""));
-            }
-        }
-    } catch {}
+    let pendingHashToken = RemoteAccess.consumeAuthFragment(location, history).token;
 
     function loadPrefs() {
         try {
@@ -1072,7 +1061,7 @@
                                 ${esc(c.summary || "Ready")}${c.itemCount > 1 ? ` · Item ${c.activeItemIndex + 1}/${c.itemCount}` : ""}
                             </div>
                             <div class="take-bar" style="grid-template-columns:${c.onAir ? "1fr 0.7fr" : "1fr"};">
-                                <button class="btn ${c.onAir ? "btn-pgm solid" : "btn-accent-soft"} take-big" data-rem-gfx-take="${esc(c.id)}">${c.onAir ? "UPDATE" : "TAKE"}</button>
+                                <button class="btn ${c.onAir ? "btn-pgm solid" : "btn-accent-soft"} take-big" data-rem-gfx-take="${esc(c.id)}" ${c.composed === false || c.canTake === false ? "disabled" : ""} title="${c.composed === false ? "Add this design to an output composition first" : c.canTake === false ? "Stage a complete record first" : ""}">${c.onAir ? "UPDATE" : "TAKE"}</button>
                                 ${c.onAir ? `<button class="btn take-big" data-rem-gfx-out="${esc(c.outputId)}:${esc(c.channelId)}">OUT</button>` : ""}
                             </div>
                             ${c.itemCount > 1 ? `
@@ -1119,8 +1108,18 @@
             sendAction({ type: "gfx.out", outputId, channelId });
         }));
         body.querySelectorAll("[data-rem-gfx-step]").forEach(b => b.addEventListener("click", () => {
-            const [cueId, delta] = b.dataset.remGfxStep.split(":");
-            sendAction({ type: "gfx.stepItem", cueId, delta: Number(delta) || 1 });
+            const [cueId, rawDelta] = b.dataset.remGfxStep.split(":");
+            const delta = Number(rawDelta) || 1;
+            const cue = (studio?.gfx?.cues || []).find(item => item.id === cueId);
+            const group = cue?.fieldGroups?.[0];
+            if (!group?.rows?.length) return;
+            for (let offset = 1; offset <= group.rows.length; offset++) {
+                const row = (Number(group.stagedRow) + (offset * Math.sign(delta)) + group.rows.length) % group.rows.length;
+                if (group.rows[row]?.valid) {
+                    sendAction({ type: "gfx.stageRow", cueId, fieldGroupId: group.id, row });
+                    return;
+                }
+            }
         }));
         body.querySelectorAll("[data-rem-gfx-ttog]").forEach(b => b.addEventListener("click", () => {
             sendAction({ type: b.dataset.running === "1" ? "gfx.timerPause" : "gfx.timerStart", cueId: b.dataset.remGfxTtog });
