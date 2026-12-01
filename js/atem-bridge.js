@@ -53,6 +53,7 @@ const AtemBridge = (() => {
     const _throttleState = new Map();
     const _lastSentSSBoxes = new Map();
     const _listeners = new Set();
+    const pendingStillSaves = [];
 
     // Two-layer echo guard: mark outbound resource keys for 300ms so delayed UDP
     // hardware state echoes do not snap active faders, T-bars, or SS boxes backwards.
@@ -320,6 +321,9 @@ const AtemBridge = (() => {
             atemProduct = msg.product || "";
             if (msg.ip) atemIp = msg.ip;
             if (atemConnected) isAtemConnecting = false;
+            if (atemConnected && state.audio?.metersActive) {
+                send({ cmd: "setAudioSendLevels", enabled: true });
+            }
             emit(isAtemConnecting ? {} : {
                 notice: atemConnected ? `Connected: ${atemProduct}` : "Local bridge ready"
             });
@@ -391,15 +395,34 @@ const AtemBridge = (() => {
                 GfxEngine.applyExternalData(msg.data);
             }
         } else if (msg.type === "stillImage") {
-            handleIncomingStill(msg, syncInCtx);
+            const save = handleIncomingStill(msg, syncInCtx);
+            if (save?.then) pendingStillSaves.push(save);
         } else if (msg.type === "clipPreview") {
             handleIncomingClipPreview(msg, syncInCtx);
         } else if (msg.type === "allStillsComplete") {
-            emit({
-                notice: msg.count
-                    ? `Downloaded ${msg.count} populated still(s) from ATEM Media Pool.`
-                    : (msg.message || "No populated stills found in ATEM Media Pool.")
-            });
+            const pending = pendingStillSaves.splice(0);
+            Promise.all(pending).then(() => {
+                const emptySlots = Array.isArray(msg.emptySlots) ? msg.emptySlots.map(Number) : [];
+                let removed = 0;
+                emptySlots.forEach(slot => {
+                    const idx = state.media.findIndex(m => m.kind !== "video" && m.id === slot);
+                    if (idx < 0) return;
+                    const [item] = state.media.splice(idx, 1);
+                    if (item?.url?.startsWith("blob:")) URL.revokeObjectURL(item.url);
+                    if (typeof StateStorage !== "undefined") StateStorage.deleteMediaAsset(slot);
+                    removed++;
+                });
+                if (removed) {
+                    if (typeof StateStorage !== "undefined") StateStorage.scheduleSave();
+                    buildSources();
+                    notifyUI("mediaPool");
+                }
+                emit({
+                    notice: msg.count
+                        ? `Downloaded ${msg.count} still(s) from ATEM${removed ? ` and removed ${removed} empty-slot copy${removed === 1 ? "" : "ies"}` : ""}.`
+                        : (msg.message || "No populated stills found in ATEM Media Pool.")
+                });
+            }).catch(err => emit({ error: `Media Pool pull failed: ${err?.message || err}` }));
         } else if (msg.type === "allClipsComplete") {
             emit({
                 notice: msg.count
@@ -407,7 +430,11 @@ const AtemBridge = (() => {
                     : (msg.message || "No populated clips found in ATEM Media Pool.")
             });
         } else if (msg.type === "mediaSyncItem") {
-            emit({ notice: `Synced ${msg.kind || "media"} slot ${(Number(msg.slot) || 0) + 1} to ATEM.` });
+            emit({
+                notice: msg.direction === "delete"
+                    ? `Cleared ${msg.kind || "media"} slot ${(Number(msg.slot) || 0) + 1} on ATEM.`
+                    : `Synced ${msg.kind || "media"} slot ${(Number(msg.slot) || 0) + 1} to ATEM.`
+            });
         } else if (msg.type === "scanInputsComplete") {
             emit({ notice: `Captured ${msg.count || 0} input thumbnail(s) via ATEM Program.` });
         } else if (msg.type === "error") {
@@ -661,6 +688,15 @@ const AtemBridge = (() => {
         return send({ cmd: "downloadAllStills", purpose: "mediaPool" });
     }
 
+    function clearStillFromAtem(slotIndex = 0) {
+        if (!atemConnected) {
+            emit({ error: "Connect to an ATEM switcher first." });
+            return false;
+        }
+        emit({ notice: `Clearing Media Pool Slot ${slotIndex + 1} on ATEM...` });
+        return send({ cmd: "clearMediaPoolStill", slot: Math.max(0, Number(slotIndex) || 0) });
+    }
+
     function scanInputsViaPgm(inputChannels) {
         if (!atemConnected) {
             emit({ error: "Connect to an ATEM switcher first." });
@@ -808,6 +844,7 @@ const AtemBridge = (() => {
         capturePgmStillToMediaPool,
         pullStillToMediaPool,
         pullAllStillsToMediaPool,
+        clearStillFromAtem,
         scanInputsViaPgm,
         buildStudioSummary,
         handleIncomingRemoteAction,

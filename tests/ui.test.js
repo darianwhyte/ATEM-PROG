@@ -58,6 +58,15 @@ const AtemUiTestSuite = (() => {
                         resetFreshProfile("ATEM 2 M/E Constellation HD");
                         const stage = getStage();
                         ViewSwitcher.render(stage);
+                        const uskCard = stage.querySelector(".usk-mini-card");
+                        if (uskCard) {
+                            uskCard.style.width = "126px";
+                            const uskButtons = uskCard.querySelectorAll(".usk-card-btns .btn");
+                            if (uskButtons.length === 2) {
+                                const delta = Math.abs(uskButtons[0].getBoundingClientRect().width - uskButtons[1].getBoundingClientRect().width);
+                                assert(delta <= 1, "USK NEXT and ON AIR buttons have equal narrow-width sizing");
+                            }
+                        }
 
                         // Locked by default -> no drag handles or resize edges
                         assertEqual(stage.querySelectorAll("[data-drag-head]").length, 0, "Locked layout has 0 drag heads");
@@ -281,6 +290,9 @@ const AtemUiTestSuite = (() => {
                     fn() {
                         const stage = getStage();
                         resetFreshProfile("ATEM Mini Pro");
+                        stage.innerHTML = `<select id="profileGroupProbe">${renderProfileOptions(state.deviceProfile, AppUI.esc)}</select>`;
+                        assert(stage.querySelectorAll("#profileGroupProbe optgroup").length >= 5, "Profile selector groups ATEM models by family");
+                        assertEqual(stage.querySelector("#profileGroupProbe optgroup[label='Mini'] option")?.value, "ATEM Mini", "Mini family lists base model first");
                         ViewRouting.render(stage);
                         assertEqual(stage.querySelector('[data-rtab="busmap"]'), null, "Bus Mapping tab hidden on ATEM Mini Pro");
 
@@ -300,6 +312,9 @@ const AtemUiTestSuite = (() => {
                         resetFreshProfile("ATEM 2 M/E Constellation HD");
                         ViewMedia.render(stage);
                         assertEqual(stage.querySelector("#inpMediaFiles").getAttribute("accept"), "image/*,video/*", "Constellation allows image/*,video/*");
+                        assert(!!stage.querySelector("#btnMediaPull"), "Media page exposes ATEM pull");
+                        assert(!!stage.querySelector("#btnMediaPushSelected"), "Media page exposes selected push");
+                        assert(!!stage.querySelector("#btnMediaPushAll"), "Media page exposes full push");
                     }
                 }
             ]
@@ -1503,6 +1518,11 @@ const AtemUiTestSuite = (() => {
                         GfxEngine.previewCue(firstCueId);
                         GfxEngine.resetCueTransform(firstCueId);
                         ViewGfx.render(stage);
+                        assert(stage.querySelector('[data-gfx-stage-view="selected"]')?.classList.contains("active"), "Selected Design is the default GFX stage mode");
+                        assert(stage.querySelector("#btnGfxTakeSelected")?.textContent.includes(GfxEngine.getOutput(cues[0].outputId)?.name || "Program"), "GFX Take names the selected cue destination");
+                        stage.querySelector('[data-gfx-stage-view="output"]')?.click();
+                        assert(stage.querySelector('[data-gfx-stage-view="output"]')?.classList.contains("active"), "Composited Output mode is explicit");
+                        stage.querySelector('[data-gfx-stage-view="selected"]')?.click();
                         stage.querySelector('[data-gfx-itab="cue"]')?.click();
 
                         // Preset mode by default: X/Y sliders hidden, Scale bounded 0.5..1.5, drag surface locked

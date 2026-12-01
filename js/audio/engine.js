@@ -306,6 +306,12 @@ function applyHardwareAudioSnapshot(audioSnap, { isOutboundGuarded } = {}) {
     const guarded = typeof isOutboundGuarded === "function" ? isOutboundGuarded : (() => false);
 
     a.system = audioSnap.system === "classic" ? "classic" : "fairlight";
+    if (a.system === "classic" && a.metersActive) {
+        a.metersActive = false;
+        if (typeof AtemBridge !== "undefined" && typeof AtemBridge.sendAudioCommand === "function") {
+            AtemBridge.sendAudioCommand({ cmd: "setAudioSendLevels", enabled: false }, { alwaysIfConnected: true });
+        }
+    }
     a._hardwareSynced = true;
 
     if (audioSnap.master && typeof audioSnap.master === "object") {

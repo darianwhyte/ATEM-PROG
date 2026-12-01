@@ -341,7 +341,12 @@ export function pushConfig(
             const boxCount = PopoutManager.getMvBoxCount(mv.layout);
             const windows = [];
             for (let w = 0; w < boxCount; w++) {
-                windows.push({ index: w, source: AtemXml.sourceIdToAtemNumeric(mv.windows[w] || "") });
+                windows.push({
+                    index: w,
+                    source: AtemXml.sourceIdToAtemNumeric(mv.windows[w] || ""),
+                    safeTitle: Array.isArray(mv.windowSafeAreas) ? !!mv.windowSafeAreas[w] : !!mv.safeArea,
+                    audioMeter: Array.isArray(mv.windowVuMeters) ? !!mv.windowVuMeters[w] : !!mv.vuMeters
+                });
             }
             config.multiViewers.push({
                 index: m,
@@ -651,6 +656,16 @@ export function bindEngineOutboundSync(ctx = {}) {
                 mv: ev.mv,
                 win: ev.win,
                 source: AtemXml.sourceIdToAtemNumeric(mv.windows?.[ev.win] || "")
+            });
+        } else if (reason === "multiViewWindowFlags" && Number.isInteger(ev?.mv) && Number.isInteger(ev?.win)) {
+            const mv = getMultiView(ev.mv);
+            markOutboundGuard(`mv:${ev.mv}`);
+            send({
+                cmd: "setMultiViewWindowFlags",
+                mv: ev.mv,
+                win: ev.win,
+                ...(ev.key === "safeArea" ? { safeTitle: !!mv.windowSafeAreas?.[ev.win] } : {}),
+                ...(ev.key === "vuMeters" ? { audioMeter: !!mv.windowVuMeters?.[ev.win] } : {})
             });
         } else if (reason === "mediaPlayer" && Number.isInteger(ev?.mp)) {
             const mp = state.mediaPlayers?.[ev.mp];

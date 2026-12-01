@@ -14,6 +14,7 @@ let studioMode = "rundown"; // "rundown" | "designer"
 let selectedCueId = null;
 let outputFilter = "all";
 let activeMonitorOutputId = "program";
+let stageViewMode = "selected"; // "selected" | "output"
 let inspectorTab = "cue"; // "cue" | "list" | "theme" | "output"
 let stageBackdrop = "cam"; // "cam" | "checker" | "bars" | "chroma"
 let showSafeGuides = true;
@@ -59,6 +60,13 @@ function renderStageContent(container) {
     const anyOnAir = slots.some(s => s.state === "on" && s.onAirCueId);
     const cue = getSelectedCue();
 
+    if (stageViewMode === "selected") {
+        stageRoot.innerHTML = cue
+            ? `<div class="gfx-channel-slot">${GfxEngine.renderCueHtml(cue, { animState: "idle" }).html}</div>`
+            : "";
+        return;
+    }
+
     if (anyOnAir) {
         stageRoot.innerHTML = slots.map(s => {
             if (s.state !== "on" || !s.onAirCueId) return "";
@@ -66,13 +74,8 @@ function renderStageContent(container) {
             if (!chCue) return "";
             return `<div class="gfx-channel-slot">${GfxEngine.renderCueHtml(chCue, { animState: "idle" }).html}</div>`;
         }).join("");
-    } else if (cue && (cue.outputId || "program") === outId) {
-        stageRoot.innerHTML = `<div class="gfx-channel-slot">${GfxEngine.renderCueHtml(cue, { animState: "idle" }).html}</div>`;
     } else {
-        const fallbackCue = GfxEngine.ensureGfxState().cues.find(c => (c.outputId || "program") === outId);
-        stageRoot.innerHTML = fallbackCue
-            ? `<div class="gfx-channel-slot">${GfxEngine.renderCueHtml(fallbackCue, { animState: "idle" }).html}</div>`
-            : "";
+        stageRoot.innerHTML = "";
     }
 }
 
@@ -119,7 +122,7 @@ function renderInspectorHtml(cue) {
         const outputs = GfxEngine.getOutputs();
 
         return `
-            <span class="section-label" style="margin:0;">Delivery Mode</span>
+            <span class="section-label" style="margin:0;">Delivery &amp; Routing Mode</span>
             <div class="seg" style="width:100%;">
                 <button class="seg-item ${mode === "atemMp" ? "active" : ""}" data-gfx-mode="atemMp" style="flex:1; font-size:11px;">ATEM MP (Static)</button>
                 <button class="seg-item ${mode === "webpage" ? "active" : ""}" data-gfx-mode="webpage" style="flex:1; font-size:11px;">Webpage (Dynamic)</button>
@@ -576,7 +579,7 @@ function render(container) {
                         <button class="seg-item ${mode === "atemMp" ? "active" : ""}" data-gfx-mode="atemMp">ATEM MP (Static)</button>
                         <button class="seg-item ${mode === "webpage" ? "active" : ""}" data-gfx-mode="webpage">Webpage (Dynamic)</button>
                     </div>
-                    <button class="btn btn-xs btn-pgm solid" id="btnGfxTakeSelected" ${cue ? "" : "disabled"}>▶ TAKE ${cue ? esc(cue.name) : "Cue"}</button>
+                    <button class="btn btn-xs btn-pgm solid" id="btnGfxTakeSelected" ${cue ? "" : "disabled"}>▶ TAKE ${cue ? esc(cue.name) : "Cue"}${cue ? ` → ${esc(GfxEngine.getOutput(cue.outputId)?.name || "Program")} / ${esc(cue.channelId || "main")}` : ""}</button>
                     <button class="btn btn-xs ${anyOnAir ? "btn-amber solid" : ""}" id="btnGfxOutAll" ${anyOnAir ? "" : "disabled"}>■ OUT ALL</button>
                     ${mode === "atemMp" ? `
                         <button class="btn btn-xs" id="btnGfxPushMP" ${cue ? "" : "disabled"}>📤 Push MP</button>
@@ -657,7 +660,9 @@ function render(container) {
 
             <main class="gfx-stage-col">
                 <div class="gfx-stage-bar">
-                    <div class="seg" title="Select which Webpage Output monitor to view">
+                    <div class="field-row" style="gap:6px; flex-wrap:wrap;">
+                        <span class="muted" style="font-size:10.5px;">Monitor output:</span>
+                        <div class="seg" title="Select the output whose composited live result is monitored">
                         ${outputs.map(o => {
                             const oLive = GfxEngine.getOutputSlots(o.id).some(s => s.state === "on" && s.onAirCueId);
                             return `
@@ -666,13 +671,20 @@ function render(container) {
                                 </button>
                             `;
                         }).join("")}
+                        </div>
+                    </div>
+                    <div class="field-row" style="gap:6px;">
+                        <div class="seg" title="Choose between editing one design or viewing the composited live output">
+                            <button class="seg-item ${stageViewMode === "selected" ? "active" : ""}" data-gfx-stage-view="selected">Selected Design</button>
+                            <button class="seg-item ${stageViewMode === "output" ? "active" : ""}" data-gfx-stage-view="output">Composited Output</button>
+                        </div>
                     </div>
                     <span class="muted" style="font-size:11px;">
-                        ${anyMonOnAir
-                            ? `LIVE on ${esc(monOut?.name || "")}`
-                            : (cuePos.mode === "freeform"
-                                ? `Preview · ${esc(monOut?.name || "")} · Freeform: Drag canvas or Arrow keys`
-                                : `Preview · ${esc(monOut?.name || "")} · Position: ${esc(cuePosLabel)}`)}
+                        ${stageViewMode === "selected"
+                            ? `Viewing selected design · Destination: ${esc(GfxEngine.getOutput(cue?.outputId)?.name || monOut?.name || "Program")} / ${esc(cue?.channelId || "main")}`
+                            : (anyMonOnAir
+                                ? `Composited live output · ${esc(monOut?.name || "")}`
+                                : `Composited output · ${esc(monOut?.name || "")} is clear`)}
                     </span>
                 </div>
 
@@ -698,14 +710,14 @@ function render(container) {
                         <div class="gfx-stage-root" id="gfxStudioStageRoot"></div>
                     </div>
                     ${showSafeGuides ? `<div class="safe-guides"><div class="safe-action"></div><div class="safe-title"></div></div>` : ""}
-                    <div class="gfx-stage-drag-surface ${cuePos.mode === "freeform" ? "" : "locked"}" id="gfxStageDragSurface" title="${cuePos.mode === "freeform" ? "Drag to move active graphic on canvas" : "Select Freeform position mode to drag freely"}"></div>
+                    <div class="gfx-stage-drag-surface ${cuePos.mode === "freeform" && stageViewMode === "selected" ? "" : "locked"}" id="gfxStageDragSurface" title="${stageViewMode === "output" ? "Composited output is read-only; switch to Selected Design to edit" : (cuePos.mode === "freeform" ? "Drag to move active graphic on canvas" : "Select Freeform position mode to drag freely")}"></div>
                 </div>
             </main>
 
             <aside class="gfx-inspector-col">
                 <div class="gfx-col-head">
                     <div class="seg" style="width:100%;">
-                        ${[["cue","Cue"],["list","Data List"],["theme","Theme & Data"],["output","Output"]].map(([k, lbl]) => `
+                        ${[["cue","Cue"],["list","Data List"],["theme","Theme & Data"],["output","Delivery & Routing"]].map(([k, lbl]) => `
                             <button class="seg-item ${inspectorTab === k ? "active" : ""}" data-gfx-itab="${k}" style="flex:1; font-size:11px;">${lbl}</button>
                         `).join("")}
                     </div>
@@ -727,11 +739,17 @@ function render(container) {
     }
 
     wireRundownEvents(container, ctx);
+    container.querySelectorAll("[data-gfx-stage-view]").forEach(btn => {
+        btn.addEventListener("click", () => {
+            stageViewMode = btn.dataset.gfxStageView === "output" ? "output" : "selected";
+            render(container);
+        });
+    });
 
     // Stage interactive Move drag (active in Freeform mode)
     const dragSurf = container.querySelector("#gfxStageDragSurface");
     dragSurf?.addEventListener("pointerdown", (e) => {
-        if (!cue) return;
+        if (!cue || stageViewMode !== "selected") return;
         const curTr = normalizeCueTransform(cue.transform);
         if (curTr.mode !== "freeform") return;
         e.preventDefault();

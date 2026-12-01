@@ -74,6 +74,22 @@ const profiles = {
         supportsArtBorders: false,
         assignableOutputs: 2
     },
+    "ATEM Mini Extreme ISO G2": {
+        inputs: 8,
+        mediaPlayers: 2,
+        mediaPoolStills: 20,
+        mediaPoolClips: 0,
+        superSource: 1,
+        upstreamKeyers: 4,
+        downstreamKeyers: 2,
+        me: 1,
+        dves: 2,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 3,
+        supportsStreamingRecording: true,
+        supportsISORecording: true
+    },
 
     // === ATEM SDI SERIES ===
     "ATEM SDI": {
@@ -162,6 +178,173 @@ const profiles = {
         supportsBoxBorders: false,
         supportsArtBorders: true,
         assignableOutputs: 2
+    },
+    "ATEM 1 M/E Production Studio 4K": {
+        inputs: 10,
+        mediaPlayers: 2,
+        mediaPoolStills: 32,
+        mediaPoolClips: 2,
+        superSource: 0,
+        upstreamKeyers: 4,
+        downstreamKeyers: 2,
+        me: 1,
+        dves: 1,
+        multiviewers: 1,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 3
+    },
+
+    // === LEGACY PRODUCTION / BROADCAST STUDIO SERIES ===
+    "ATEM Television Studio": {
+        inputs: 6,
+        mediaPlayers: 2,
+        mediaPoolStills: 20,
+        mediaPoolClips: 0,
+        superSource: 0,
+        upstreamKeyers: 1,
+        downstreamKeyers: 2,
+        me: 1,
+        dves: 1,
+        multiviewers: 1,
+        supportsBoxBorders: false,
+        supportsArtBorders: false,
+        assignableOutputs: 0
+    },
+    "ATEM Television Studio HD": {
+        inputs: 8,
+        mediaPlayers: 2,
+        mediaPoolStills: 20,
+        mediaPoolClips: 0,
+        superSource: 0,
+        upstreamKeyers: 1,
+        downstreamKeyers: 2,
+        me: 1,
+        dves: 1,
+        multiviewers: 1,
+        supportsBoxBorders: false,
+        supportsArtBorders: false,
+        assignableOutputs: 1
+    },
+    "ATEM Television Studio Pro HD": {
+        inputs: 8,
+        mediaPlayers: 2,
+        mediaPoolStills: 20,
+        mediaPoolClips: 0,
+        superSource: 0,
+        upstreamKeyers: 1,
+        downstreamKeyers: 2,
+        me: 1,
+        dves: 1,
+        multiviewers: 1,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 1
+    },
+    "ATEM Television Studio Pro 4K": {
+        inputs: 8,
+        mediaPlayers: 2,
+        mediaPoolStills: 20,
+        mediaPoolClips: 2,
+        superSource: 0,
+        upstreamKeyers: 1,
+        downstreamKeyers: 2,
+        me: 1,
+        dves: 1,
+        multiviewers: 1,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 1
+    },
+    "ATEM 1 M/E Production Switcher": {
+        inputs: 8,
+        mediaPlayers: 2,
+        mediaPoolStills: 20,
+        mediaPoolClips: 2,
+        superSource: 0,
+        upstreamKeyers: 4,
+        downstreamKeyers: 2,
+        me: 1,
+        dves: 2,
+        multiviewers: 1,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 3
+    },
+    "ATEM 2 M/E Production Switcher": {
+        inputs: 16,
+        mediaPlayers: 2,
+        mediaPoolStills: 20,
+        mediaPoolClips: 2,
+        superSource: 1,
+        upstreamKeyers: 4,
+        downstreamKeyers: 2,
+        me: 2,
+        dves: 2,
+        multiviewers: 1,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 6
+    },
+    "ATEM Production Studio 4K": {
+        inputs: 8,
+        mediaPlayers: 2,
+        mediaPoolStills: 32,
+        mediaPoolClips: 2,
+        superSource: 0,
+        upstreamKeyers: 4,
+        downstreamKeyers: 2,
+        me: 1,
+        dves: 1,
+        multiviewers: 1,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 3
+    },
+    "ATEM 2 M/E Production Studio 4K": {
+        inputs: 20,
+        mediaPlayers: 2,
+        mediaPoolStills: 32,
+        mediaPoolClips: 2,
+        superSource: 1,
+        upstreamKeyers: 4,
+        downstreamKeyers: 2,
+        me: 2,
+        dves: 2,
+        multiviewers: 2,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 6
+    },
+    "ATEM 2 M/E Broadcast Studio 4K": {
+        inputs: 20,
+        mediaPlayers: 2,
+        mediaPoolStills: 32,
+        mediaPoolClips: 2,
+        superSource: 1,
+        upstreamKeyers: 8,
+        downstreamKeyers: 2,
+        me: 2,
+        dves: 2,
+        multiviewers: 2,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 6
+    },
+    "ATEM 4 M/E Broadcast Studio 4K": {
+        inputs: 20,
+        mediaPlayers: 4,
+        mediaPoolStills: 64,
+        mediaPoolClips: 2,
+        superSource: 1,
+        upstreamKeyers: 16,
+        downstreamKeyers: 4,
+        me: 4,
+        dves: 4,
+        multiviewers: 2,
+        supportsBoxBorders: false,
+        supportsArtBorders: true,
+        assignableOutputs: 6
     },
 
     // === ATEM CONSTELLATION HD SERIES ===
@@ -286,6 +469,36 @@ const profiles = {
 
 
 function getProfile() { return profiles[state.deviceProfile]; }
+
+function getProfileGroups() {
+    const groups = [
+        ["Mini", name => /^ATEM Mini/.test(name)],
+        ["SDI", name => /^ATEM SDI/.test(name)],
+        ["Television Studio", name => /^ATEM Television Studio/.test(name)],
+        ["Production & Broadcast Studio", name => /^ATEM (?:[124] M\/E )?(?:Production|Broadcast) (?:Switcher|Studio)/.test(name)],
+        ["Constellation HD", name => /^ATEM [124] M\/E Constellation HD/.test(name)],
+        ["Constellation 4K / 8K", name => /^ATEM (?:[124] M\/E Constellation 4K|Constellation 8K)/.test(name)]
+    ];
+    const remaining = new Set(Object.keys(profiles));
+    return groups.map(([label, matches]) => {
+        const models = Object.keys(profiles).filter(name => {
+            if (!remaining.has(name) || !matches(name)) return false;
+            remaining.delete(name);
+            return true;
+        });
+        return { label, models };
+    }).filter(group => group.models.length).concat(
+        remaining.size ? [{ label: "Other ATEM Models", models: Array.from(remaining) }] : []
+    );
+}
+
+function renderProfileOptions(selectedProfile, esc = value => String(value)) {
+    return getProfileGroups().map(group => `
+        <optgroup label="${esc(group.label)}">
+            ${group.models.map(name => `<option value="${esc(name)}" ${name === selectedProfile ? "selected" : ""}>${esc(name)}</option>`).join("")}
+        </optgroup>
+    `).join("");
+}
 
 function supportsBusMapping(profile = getProfile()) {
     if (!profile) return false;

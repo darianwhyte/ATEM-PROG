@@ -415,29 +415,7 @@ function compositeLayerOntoContext(targetCtx, targetWidth, targetHeight, layer, 
                 targetCtx.restore();
             }
 
-            // For M/E USK layers, draw a crisp layout outline and queue the top-right naming box
-            if (!isSSBox) {
-                const uskIdx = Number.isInteger(opts.uskIndex) ? opts.uskIndex : 0;
-                const accent = USK_ACCENTS[uskIdx % USK_ACCENTS.length];
-                const visRect = layer.maskEnabled
-                    ? {
-                        x: croppedX + croppedW * maskFrac.left,
-                        y: croppedY + croppedH * maskFrac.top,
-                        w: Math.max(0, croppedW * (1 - maskFrac.left - maskFrac.right)),
-                        h: Math.max(0, croppedH * (1 - maskFrac.top - maskFrac.bottom))
-                    }
-                    : { x: croppedX, y: croppedY, w: croppedW, h: croppedH };
-
-                drawKeyerOutline(targetCtx, visRect, accent, targetWidth, !source);
-                if (Array.isArray(opts.badges)) {
-                    opts.badges.push({
-                        rect: visRect,
-                        title: `USK ${uskIdx + 1}`,
-                        sourceText: formatKeyerSourceInfo(layer.source),
-                        accent
-                    });
-                }
-            }
+            // Selection outlines and labels are editor overlays, never part of program pixels.
         }
     } finally {
         releaseCanvas(layerEntry);
@@ -515,15 +493,7 @@ function compositeDSKLayer(targetCtx, targetWidth, targetHeight, dsk, alpha, ren
             }
             : { x: 0, y: 0, w: targetWidth, h: targetHeight };
 
-        drawKeyerOutline(targetCtx, visRect, accent, targetWidth, !source);
-        if (Array.isArray(badges)) {
-            badges.push({
-                rect: visRect,
-                title: `DSK ${dskIdx + 1}`,
-                sourceText: formatKeyerSourceInfo(dsk.source),
-                accent
-            });
-        }
+        // DSK selection overlays are rendered by the Compose editor, not into the output image.
     } finally {
         releaseCanvas(dskEntry);
     }

@@ -421,6 +421,8 @@ function render(container) {
     const activeClips = typeof CanvasRenderer !== "undefined" && typeof CanvasRenderer.getActiveMediaPlayerClips === "function"
         ? CanvasRenderer.getActiveMediaPlayerClips()
         : [];
+    const bridgeStatus = typeof AtemBridge !== "undefined" ? AtemBridge.getStatus() : {};
+    const hardwareLive = !!(bridgeStatus.atemConnected && bridgeStatus.liveSyncEnabled);
     const freeDves = ((staging ? draftObj?.dves : state.resources?.dves) || []).filter(d => d.assignedTo === null).length;
 
     container.innerHTML = `
@@ -433,9 +435,10 @@ function render(container) {
                         `).join("")}
                     </div>
                     <div class="seg" title="Live edits the ATEM immediately; Offline Stage lets you compose safely without affecting live ATEM until you push">
-                        <button class="seg-item ${!staging ? "active" : ""}" id="btnCmpModeLive" data-cmp-mode="live">Live</button>
+                        <button class="seg-item ${!staging ? (hardwareLive ? "active" : "active btn-amber") : ""}" id="btnCmpModeLive" data-cmp-mode="live">${hardwareLive ? "● LIVE → ATEM" : "Simulation"}</button>
                         <button class="seg-item ${staging ? "active" : ""}" id="btnCmpModeStage" data-cmp-mode="stage">Offline Stage</button>
                     </div>
+                    <span class="badge ${hardwareLive ? "red" : "amber"}">${hardwareLive ? "Controls send to Program hardware" : "Controls affect app simulation only"}</span>
                     ${ws.type === "me" ? `
                         <div class="seg" title="Switch stage background between Program (PGM) and Preview (PVW)">
                             <button class="seg-item ${stageBusMode === "program" ? "active" : ""}" data-stage-bus="program">PGM</button>

@@ -281,7 +281,8 @@ async function executeAtemCommand(ws, msg, ctx = {}) {
                 const mv = Number(msg.mv) || 0;
                 const count = Math.max(1, Math.min(16, Number(msg.count) || 10));
                 const ops = [];
-                for (let w = 0; w < count; w++) {
+                const windows = Number.isInteger(msg.win) ? [Math.max(0, Math.min(15, msg.win))] : Array.from({ length: count }, (_, w) => w);
+                for (const w of windows) {
                     if (msg.safeTitle !== undefined) ops.push(atem.setMultiViewerWindowSafeAreaEnabled(!!msg.safeTitle, mv, w));
                     if (msg.audioMeter !== undefined) ops.push(atem.setMultiViewerWindowVuEnabled(!!msg.audioMeter, mv, w));
                 }
@@ -611,6 +612,16 @@ async function executeAtemCommand(ws, msg, ctx = {}) {
                                 await atem.setMultiViewerWindowSource(Number(w.source) || 0, mvIdx, Number(w.index) || 0);
                                 pushed++;
                             } catch {}
+                            try {
+                                if (w.safeTitle !== undefined) {
+                                    await atem.setMultiViewerWindowSafeAreaEnabled(!!w.safeTitle, mvIdx, Number(w.index) || 0);
+                                    pushed++;
+                                }
+                                if (w.audioMeter !== undefined) {
+                                    await atem.setMultiViewerWindowVuEnabled(!!w.audioMeter, mvIdx, Number(w.index) || 0);
+                                    pushed++;
+                                }
+                            } catch {}
                         }
                     }
                 }
@@ -741,7 +752,8 @@ async function executeAtemCommand(ws, msg, ctx = {}) {
                     ws.send(JSON.stringify({
                         type: "allStillsComplete",
                         count: 0,
-                        message: "No populated stills found in ATEM Media Pool."
+                        message: "No populated stills found in ATEM Media Pool.",
+                        emptySlots: filterSet ? Array.from(filterSet) : stills.map((_, i) => i)
                     }));
                     break;
                 }
@@ -763,7 +775,24 @@ async function executeAtemCommand(ws, msg, ctx = {}) {
                     downloadedCount++;
                 }
                 logFn(`Downloaded ${downloadedCount} still(s) from ATEM Media Pool.`);
-                ws.send(JSON.stringify({ type: "allStillsComplete", count: downloadedCount }));
+                ws.send(JSON.stringify({
+                    type: "allStillsComplete",
+                    count: downloadedCount,
+                    populatedSlots: usedIndices,
+                    emptySlots: filterSet
+                        ? Array.from(filterSet).filter(i => !usedIndices.includes(i))
+                        : stills.map((_, i) => i).filter(i => !usedIndices.includes(i))
+                }));
+                break;
+            }
+            case "clearMediaPoolStill": {
+                const slot = Math.max(0, Number(msg.slot) || 0);
+                if (typeof atem.clearMediaPoolStill !== "function") {
+                    throw new Error("This ATEM connection does not support clearing Media Pool stills");
+                }
+                await atem.clearMediaPoolStill(slot);
+                logFn(`Cleared Still Slot ${slot + 1} from ATEM Media Pool.`);
+                ws.send(JSON.stringify({ type: "mediaSyncItem", direction: "delete", kind: "still", slot, ok: true }));
                 break;
             }
             case "uploadStill": {

@@ -605,8 +605,13 @@ const ViewRouting = (() => {
 
                         <div style="display:flex; flex-direction:column; gap:6px; padding:8px 0; border-top:1px solid var(--border); border-bottom:1px solid var(--border);">
                             <label class="check-row"><input type="checkbox" id="rtMvSwap" ${mv.swapPvwPgm ? "checked" : ""}> Swap PVW / PGM Positions</label>
-                            <label class="check-row"><input type="checkbox" id="rtMvSafe" ${mv.safeArea ? "checked" : ""}> Show Safe Area Guides</label>
-                            <label class="check-row"><input type="checkbox" id="rtMvVu" ${mv.vuMeters ? "checked" : ""}> Show Audio VU Meters</label>
+                            <label class="check-row"><input type="checkbox" id="rtMvSafe" ${mv.safeArea ? "checked" : ""}> Safe Area on All Windows</label>
+                            <label class="check-row"><input type="checkbox" id="rtMvVu" ${mv.vuMeters ? "checked" : ""}> Audio VU on All Windows</label>
+                        </div>
+                        <div style="display:flex; flex-direction:column; gap:6px; padding:8px 0;">
+                            <span class="section-label" style="margin:0;">Selected Window ${selectedMvWindow + 1}</span>
+                            <label class="check-row"><input type="checkbox" id="rtMvSafeSelected" ${mv.windowSafeAreas?.[selectedMvWindow] ?? mv.safeArea ? "checked" : ""}> Safe Area for this window</label>
+                            <label class="check-row"><input type="checkbox" id="rtMvVuSelected" ${mv.windowVuMeters?.[selectedMvWindow] ?? mv.vuMeters ? "checked" : ""}> Audio VU for this window</label>
                         </div>
 
                         <div class="field">
@@ -662,6 +667,14 @@ const ViewRouting = (() => {
         bodyEl.querySelector("#rtMvSwap")?.addEventListener("change", (e) => { SwitcherEngine.setMultiViewOption(selectedMvIndex, "swapPvwPgm", e.target.checked); renderPreviewCanvas(); });
         bodyEl.querySelector("#rtMvSafe")?.addEventListener("change", (e) => { SwitcherEngine.setMultiViewOption(selectedMvIndex, "safeArea", e.target.checked); renderPreviewCanvas(); });
         bodyEl.querySelector("#rtMvVu")?.addEventListener("change", (e) => { SwitcherEngine.setMultiViewOption(selectedMvIndex, "vuMeters", e.target.checked); renderPreviewCanvas(); });
+        bodyEl.querySelector("#rtMvSafeSelected")?.addEventListener("change", (e) => {
+            SwitcherEngine.setMultiViewWindowFlag(selectedMvIndex, selectedMvWindow, "safeArea", e.target.checked);
+            renderMultiViewTab(bodyEl);
+        });
+        bodyEl.querySelector("#rtMvVuSelected")?.addEventListener("change", (e) => {
+            SwitcherEngine.setMultiViewWindowFlag(selectedMvIndex, selectedMvWindow, "vuMeters", e.target.checked);
+            renderMultiViewTab(bodyEl);
+        });
         bodyEl.querySelectorAll("[data-mv-win]").forEach(sel => {
             sel.addEventListener("focus", () => { selectedMvWindow = Number(sel.dataset.mvWin); renderPreviewCanvas(); });
             sel.addEventListener("change", (e) => {

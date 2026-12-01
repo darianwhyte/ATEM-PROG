@@ -211,7 +211,7 @@ const PopoutManager = (() => {
                 const srcId = mv.windows[idx] ?? "";
                 const box = win.document.createElement("div");
                 box.className = "mv-box";
-                if (mv.safeArea && idx < 2) box.classList.add("show-safe");
+                if ((mv.windowSafeAreas?.[idx] ?? (mv.safeArea && idx < 2))) box.classList.add("show-safe");
                 box.dataset.idx = String(idx);
                 box.dataset.slot = String(slot);
                 box.id = `mv_box_${idx}`;

@@ -424,8 +424,15 @@ const SwitcherEngine = (() => {
                 notify("transitionAutoStart", true, { me: ws.resourceId });
             }
 
+            const durationMs = Math.max(frameMs, totalFrames * frameMs);
+            const startedAt = performance.now();
             for (let f = 1; f <= totalFrames; f++) {
-                ws.data.transitionProgress = f / totalFrames;
+                const targetAt = startedAt + (f / totalFrames) * durationMs;
+                const remaining = targetAt - performance.now();
+                if (remaining > 0) {
+                    await new Promise(r => setTimeout(r, remaining));
+                }
+                ws.data.transitionProgress = Math.min(1, (performance.now() - startedAt) / durationMs);
                 if (!ws.data.previewTransition) {
                     applyBusFollowers(ws.resourceId, "autoProgress", {
                         progress: ws.data.transitionProgress,
@@ -433,7 +440,6 @@ const SwitcherEngine = (() => {
                     });
                 }
                 notify("transitionAutoFrame", true);
-                await new Promise(r => setTimeout(r, frameMs));
             }
 
             ws.data.transitionProgress = 0;
@@ -550,11 +556,17 @@ const SwitcherEngine = (() => {
         notify("ftbStart", true, { me: ws.resourceId });
 
         try {
+            const durationMs = Math.max(frameMs, totalFrames * frameMs);
+            const startedAt = performance.now();
             for (let f = 1; f <= totalFrames; f++) {
-                const t = f / totalFrames;
+                const targetAt = startedAt + (f / totalFrames) * durationMs;
+                const remaining = targetAt - performance.now();
+                if (remaining > 0) {
+                    await new Promise(r => setTimeout(r, remaining));
+                }
+                const t = Math.min(1, (performance.now() - startedAt) / durationMs);
                 ws.data.ftb.progress = targetEnabled ? t : (1 - t);
                 notify("transitionAutoFrame", true);
-                await new Promise(r => setTimeout(r, frameMs));
             }
             ws.data.ftb.enabled = targetEnabled;
             ws.data.ftb.progress = targetEnabled ? 1 : 0;
@@ -1286,6 +1298,12 @@ const SwitcherEngine = (() => {
         if (!["swapPvwPgm", "safeArea", "vuMeters"].includes(key)) return false;
         const mv = getMultiView(mvIndex);
         mv[key] = !!value;
+        if (key === "safeArea") {
+            mv.windowSafeAreas = Array.from({ length: 16 }, () => !!value);
+        }
+        if (key === "vuMeters") {
+            mv.windowVuMeters = Array.from({ length: 16 }, () => !!value);
+        }
         notify("multiView", true, { mv: Number.isInteger(mv.id) ? mv.id : (parseInt(mvIndex, 10) || 0), key });
         return true;
     }
@@ -1296,6 +1314,24 @@ const SwitcherEngine = (() => {
         if (!Number.isFinite(wIdx) || wIdx < 0 || wIdx >= 16) return false;
         mv.windows[wIdx] = String(sourceId ?? "");
         notify("multiViewWindow", true, { mv: Number.isInteger(mv.id) ? mv.id : (parseInt(mvIndex, 10) || 0), win: wIdx });
+        return true;
+    }
+
+    function setMultiViewWindowFlag(mvIndex, winIndex, key, value) {
+        if (!["safeArea", "vuMeters"].includes(key)) return false;
+        const mv = getMultiView(mvIndex);
+        const wIdx = parseInt(winIndex, 10);
+        if (!Number.isFinite(wIdx) || wIdx < 0 || wIdx >= 16) return false;
+        const arrayKey = key === "safeArea" ? "windowSafeAreas" : "windowVuMeters";
+        mv[arrayKey] = Array.isArray(mv[arrayKey]) ? mv[arrayKey].slice(0, 16) : Array(16).fill(false);
+        while (mv[arrayKey].length < 16) mv[arrayKey].push(false);
+        mv[arrayKey][wIdx] = !!value;
+        mv[key] = mv[arrayKey].some(Boolean);
+        notify("multiViewWindowFlags", true, {
+            mv: Number.isInteger(mv.id) ? mv.id : (parseInt(mvIndex, 10) || 0),
+            win: wIdx,
+            key
+        });
         return true;
     }
 
@@ -1549,6 +1585,7 @@ const SwitcherEngine = (() => {
         setMultiViewLayout,
         setMultiViewOption,
         setMultiViewWindow,
+        setMultiViewWindowFlag,
         resetMultiView,
         STREAM_PLATFORM_PRESETS: _streamRec.STREAM_PLATFORM_PRESETS,
         STREAM_QUALITY_PRESETS: _streamRec.STREAM_QUALITY_PRESETS,

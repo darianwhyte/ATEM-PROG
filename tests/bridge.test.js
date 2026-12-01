@@ -375,6 +375,13 @@ async function runBridgeTests() {
         assert.deepStrictEqual(dlSlots, [0, 2], "Downloaded all populated still slots");
         const doneMsg = ws.msgs.find(m => m.type === "allStillsComplete");
         assert(doneMsg && doneMsg.count === 2, "Emitted allStillsComplete with count 2");
+        assert.deepStrictEqual(doneMsg.emptySlots, [1], "Reported empty still slots for local reconciliation");
+
+        // Clearing a still reports a confirmed hardware deletion.
+        await executeAtemCommand(ws, { cmd: "clearMediaPoolStill", slot: 0 }, ctx);
+        assert(mockAtem.calls.some(c => c.method === "clearMediaPoolStill" && c.args[0] === 0), "Cleared requested ATEM still slot");
+        const clearMsg = ws.msgs.find(m => m.type === "mediaSyncItem" && m.direction === "delete");
+        assert(clearMsg && clearMsg.slot === 0 && clearMsg.ok === true, "Emitted confirmed still deletion");
 
         // 4c. scanInputsViaPgm -> steps inputs 1 & 3, restores original PGM input 2
         ws.msgs.length = 0;

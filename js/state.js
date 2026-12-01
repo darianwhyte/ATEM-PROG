@@ -7,6 +7,8 @@ function createMultiViewData(index = 0) {
         swapPvwPgm: false,
         safeArea: true,
         vuMeters: false,
+        windowSafeAreas: Array(16).fill(true),
+        windowVuMeters: Array(16).fill(false),
         windows: [
             `me${meNum}Preview`, `me${meNum}Program`,
             `input${startIn + 1}`, `input${startIn + 2}`, `input${startIn + 3}`, `input${startIn + 4}`,

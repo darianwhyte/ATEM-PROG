@@ -140,6 +140,27 @@ const AtemSyncTestSuite = (() => {
                             AtemBridge._detachMockTransport();
                         }
                     }
+                },
+                {
+                    name: "reconnect resumes enabled hardware audio meters",
+                    fn() {
+                        const sent = [];
+                        const mockWs = {
+                            readyState: 1,
+                            send(raw) { sent.push(JSON.parse(raw)); },
+                            close() { this.readyState = 3; }
+                        };
+                        state.audio ??= { system: "fairlight", master: {}, channels: {}, metersActive: false };
+                        state.audio.metersActive = true;
+                        AtemBridge._attachMockTransport(mockWs, { connected: false, liveSync: false });
+                        try {
+                            AtemBridge._handleMockMessage({ type: "status", connected: true, product: "Mock Fairlight ATEM", ip: "10.0.0.50" });
+                            assert(sent.some(m => m.cmd === "setAudioSendLevels" && m.enabled === true), "Reconnect re-enables Fairlight level streaming");
+                        } finally {
+                            state.audio.metersActive = false;
+                            AtemBridge._detachMockTransport();
+                        }
+                    }
                 }
             ]
         },
@@ -422,6 +443,7 @@ const AtemSyncTestSuite = (() => {
                             SwitcherEngine.setMultiViewLayout(0, "ProgramBottom");
                             SwitcherEngine.setMultiViewWindow(0, 2, "input5");
                             SwitcherEngine.setMultiViewOption(0, "safeArea", true);
+                            SwitcherEngine.setMultiViewWindowFlag(0, 3, "vuMeters", true);
                             SwitcherEngine.setMediaPlayerSlot(0, 3);
                             await sleep(60);
 
@@ -432,8 +454,18 @@ const AtemSyncTestSuite = (() => {
                             assertEqual(tr.last("setColorGenerator").saturation, 1000, "setColorGenerator sat=1000 emitted");
                             assertEqual(tr.last("setMultiViewProps").layout, 3, "setMultiViewProps ProgramBottom emitted");
                             assertEqual(tr.last("setMultiViewWindow").source, 5, "setMultiViewWindow emitted");
-                            assertEqual(tr.last("setMultiViewWindowFlags").safeTitle, true, "setMultiViewWindowFlags emitted");
+                            assert(tr.cmds("setMultiViewWindowFlags").some(c => c.win === undefined && c.safeTitle === true), "All-window safe-area flag emitted");
+                            const targetedFlag = tr.cmds("setMultiViewWindowFlags").find(c => c.win === 3);
+                            assert(targetedFlag && targetedFlag.audioMeter === true, "Per-window VU flag emits targeted bridge command");
                             assertEqual(tr.last("setMediaPlayerSource").stillIndex, 3, "setMediaPlayerSource emitted");
+
+                            state.multiViews[0].windowSafeAreas = Array.from({ length: 16 }, (_, i) => i !== 1);
+                            state.multiViews[0].windowVuMeters = Array.from({ length: 16 }, (_, i) => i === 2);
+                            tr.clear();
+                            AtemBridge.pushConfig({ multiViewers: true });
+                            const pushedMv = tr.last("pushConfig").config.multiViewers[0];
+                            assertEqual(pushedMv.windows[1].safeTitle, false, "Bulk push preserves mixed safe-area flags");
+                            assertEqual(pushedMv.windows[2].audioMeter, true, "Bulk push preserves mixed VU flags");
                         } finally {
                             AtemBridge._detachMockTransport();
                         }

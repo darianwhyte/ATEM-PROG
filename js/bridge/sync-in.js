@@ -437,8 +437,14 @@ export function applyHardwareSnapshot(snap, { fullPull = false, selective = null
                             targetMv.windows[w.index] = AtemXml.atemNumericToSourceId(w.source, { preserveMePreview: true });
                         }
                     });
-                    targetMv.safeArea = mv.windows.some(w => !!w.safeTitle);
-                    targetMv.vuMeters = mv.windows.some(w => !!w.audioMeter);
+                    targetMv.windowSafeAreas = Array.from({ length: 16 }, (_, i) =>
+                        !!mv.windows.find(w => w.index === i)?.safeTitle
+                    );
+                    targetMv.windowVuMeters = Array.from({ length: 16 }, (_, i) =>
+                        !!mv.windows.find(w => w.index === i)?.audioMeter
+                    );
+                    targetMv.safeArea = targetMv.windowSafeAreas.some(Boolean);
+                    targetMv.vuMeters = targetMv.windowVuMeters.some(Boolean);
                 }
             });
         }
@@ -627,69 +633,77 @@ export function handleIncomingHardwareMacros(list, ctx = {}) {
 }
 
 export function handleIncomingStill(msg, ctx = {}) {
-    if (!msg?.dataUrl) return;
+    if (!msg?.dataUrl) return Promise.resolve(false);
     const emit = ctx.emit || (() => {});
     const notifyUI = ctx.notifyUI || (() => {});
 
-    const img = new Image();
-    img.onload = () => {
-        if (msg.purpose === "mediaPool") {
-            const slot = Math.max(0, Number(msg.slot) || 0);
-            const canvas = document.createElement("canvas");
-            canvas.width = img.naturalWidth || 1920;
-            canvas.height = img.naturalHeight || 1080;
-            canvas.getContext("2d").drawImage(img, 0, 0);
-            canvas.toBlob((blob) => {
-                if (!blob) return;
-                const url = URL.createObjectURL(blob);
-                const existingIdx = state.media.findIndex(m => m.id === slot);
-                if (existingIdx >= 0 && state.media[existingIdx]?.url?.startsWith("blob:")) {
-                    URL.revokeObjectURL(state.media[existingIdx].url);
-                }
-                const mediaItem = {
-                    id: slot,
-                    name: (msg.fileName || `Still_${slot + 1}`).replace(/\.bmp$/i, ".png"),
-                    url,
-                    nativeWidth: canvas.width,
-                    nativeHeight: canvas.height,
-                    scaleX: canvas.width / state.canvas.width,
-                    scaleY: canvas.height / state.canvas.height
+    return new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error(`Unable to decode ATEM media from slot ${(Number(msg.slot) || 0) + 1}`));
+        img.onload = () => {
+            if (msg.purpose === "mediaPool") {
+                const slot = Math.max(0, Number(msg.slot) || 0);
+                const canvas = document.createElement("canvas");
+                canvas.width = img.naturalWidth || 1920;
+                canvas.height = img.naturalHeight || 1080;
+                canvas.getContext("2d").drawImage(img, 0, 0);
+                canvas.toBlob(async (blob) => {
+                    if (!blob) {
+                        reject(new Error(`Unable to encode ATEM still slot ${slot + 1}`));
+                        return;
+                    }
+                    const url = URL.createObjectURL(blob);
+                    const existingIdx = state.media.findIndex(m => m.id === slot);
+                    if (existingIdx >= 0 && state.media[existingIdx]?.url?.startsWith("blob:")) {
+                        URL.revokeObjectURL(state.media[existingIdx].url);
+                    }
+                    const mediaItem = {
+                        id: slot,
+                        name: (msg.fileName || `Still_${slot + 1}`).replace(/\.bmp$/i, ".png"),
+                        url,
+                        nativeWidth: canvas.width,
+                        nativeHeight: canvas.height,
+                        scaleX: canvas.width / state.canvas.width,
+                        scaleY: canvas.height / state.canvas.height
+                    };
+                    if (existingIdx >= 0) state.media[existingIdx] = mediaItem;
+                    else state.media.push(mediaItem);
+                    state.media.sort((a, b) => a.id - b.id);
+                    if (typeof StateStorage !== "undefined") {
+                        await StateStorage.saveMediaAsset(mediaItem, blob);
+                        StateStorage.scheduleSave();
+                    }
+                    notifyUI("mediaPool");
+                    if (!msg.batch) emit({ notice: `Downloaded Still Slot ${slot + 1} into Media Pool.` });
+                    resolve(true);
+                }, "image/png");
+            } else {
+                const ch = Math.max(1, parseInt(msg.targetInput, 10) || 1);
+                const c = document.createElement("canvas");
+                c.width = 640;
+                c.height = 360;
+                c.getContext("2d").drawImage(img, 0, 0, 640, 360);
+                const jpegUrl = c.toDataURL("image/jpeg", 0.85);
+
+                state.inputs[ch] ??= { label: "", shortName: "", thumbnail: null, notes: "" };
+                state.inputs[ch].thumbnail = jpegUrl;
+
+                const thumbImg = new Image();
+                thumbImg.onload = () => {
+                    state.inputs[ch].thumbnailImage = thumbImg;
+                    notifyUI("thumbnail");
                 };
-                if (existingIdx >= 0) state.media[existingIdx] = mediaItem;
-                else state.media.push(mediaItem);
-                state.media.sort((a, b) => a.id - b.id);
+                thumbImg.src = jpegUrl;
+
                 if (typeof StateStorage !== "undefined") {
-                    StateStorage.saveMediaAsset(mediaItem, blob);
-                    StateStorage.scheduleSave();
+                    StateStorage.saveThumbnail(SourceTypes.EXTERNAL, ch, jpegUrl);
                 }
-                notifyUI("mediaPool");
-                if (!msg.batch) emit({ notice: `Downloaded Still Slot ${slot + 1} into Media Pool.` });
-            }, "image/png");
-        } else {
-            const ch = Math.max(1, parseInt(msg.targetInput, 10) || 1);
-            const c = document.createElement("canvas");
-            c.width = 640;
-            c.height = 360;
-            c.getContext("2d").drawImage(img, 0, 0, 640, 360);
-            const jpegUrl = c.toDataURL("image/jpeg", 0.85);
-
-            state.inputs[ch] ??= { label: "", shortName: "", thumbnail: null, notes: "" };
-            state.inputs[ch].thumbnail = jpegUrl;
-
-            const thumbImg = new Image();
-            thumbImg.onload = () => {
-                state.inputs[ch].thumbnailImage = thumbImg;
-                notifyUI("thumbnail");
-            };
-            thumbImg.src = jpegUrl;
-
-            if (typeof StateStorage !== "undefined") {
-                StateStorage.saveThumbnail(SourceTypes.EXTERNAL, ch, jpegUrl);
+                if (!msg.batch) emit({ notice: `Captured ATEM Program still → Input ${ch} thumbnail.` });
+                resolve(true);
             }
-            if (!msg.batch) emit({ notice: `Captured ATEM Program still → Input ${ch} thumbnail.` });
-        }
-    };
-    img.src = msg.dataUrl;
+        };
+        img.src = msg.dataUrl;
+    });
 }
 
 export function handleIncomingClipPreview(msg, ctx = {}) {

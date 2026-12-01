@@ -23,6 +23,12 @@ const ViewMedia = (() => {
         return id;
     }
 
+    function isLiveHardwareSyncEnabled() {
+        if (typeof AtemBridge === "undefined") return false;
+        const status = AtemBridge.getStatus();
+        return !!(status.atemConnected && status.liveSyncEnabled);
+    }
+
     function ingestFiles(fileList) {
         const files = Array.from(fileList || []).filter(f => f.type.startsWith("image/") || f.type.startsWith("video/"));
         if (!files.length) return;
@@ -103,6 +109,10 @@ const ViewMedia = (() => {
                         StateStorage.scheduleSave();
                     }
                     buildSources();
+                    if (isLiveHardwareSyncEnabled()) {
+                        const clipSlot = state.media.filter(m => m.kind === "video").findIndex(m => m.id === item.id);
+                        AtemBridge.pushConfig({ clips: [Math.max(0, clipSlot)] });
+                    }
                     AppUI.refresh("mediaAdded");
                     AppUI.toast(`Imported clip "${file.name}" (cued at 0:00 — auto-starts on Live)`, "ok");
                 }, { once: true });
@@ -133,6 +143,9 @@ const ViewMedia = (() => {
                     StateStorage.scheduleSave();
                 }
                 buildSources();
+                if (isLiveHardwareSyncEnabled()) {
+                    AtemBridge.pushConfig({ stills: [item.id] });
+                }
                 AppUI.refresh("mediaAdded");
                 AppUI.toast(`Imported still "${file.name}" into Slot ${id + 1}`, "ok");
             };
@@ -150,6 +163,7 @@ const ViewMedia = (() => {
         const mpCount = profile.mediaPlayers || 1;
         const stillCount = assets.filter(a => a.kind !== "video").length;
         const clipCount = assets.filter(a => a.kind === "video").length;
+        const connected = typeof AtemBridge !== "undefined" && !!AtemBridge.getStatus().atemConnected;
 
         container.innerHTML = `
             <div class="routing-view">
@@ -160,7 +174,10 @@ const ViewMedia = (() => {
                             ? `<span class="badge amber">Clips ${clipCount}/${limits.maxClips} · Auto-play on Live</span>`
                             : `<span class="badge" title="${esc(profile.name || state.deviceProfile)} hardware only supports still images in the Media Pool">Stills Only (${esc(profile.name || state.deviceProfile)})</span>`}
                     </div>
-                    <div class="field-row">
+                    <div class="field-row" style="gap:5px; flex-wrap:wrap;">
+                        <button class="btn btn-sm" id="btnMediaPull" ${connected ? "" : "disabled"} title="Pull all populated stills and clip previews from ATEM">⬇ Pull ATEM</button>
+                        <button class="btn btn-sm btn-amber" id="btnMediaPushSelected" ${connected && selectedMediaId !== null ? "" : "disabled"} title="Push the selected local asset to its ATEM slot">⬆ Push Selected</button>
+                        <button class="btn btn-sm" id="btnMediaPushAll" ${connected ? "" : "disabled"} title="Push all local stills and clips to the ATEM Media Pool">⬆ Push All</button>
                         <button class="btn btn-sm btn-primary" id="btnMediaUpload">${limits.supportsClips ? "+ Import Stills / Clips" : "+ Import Stills"}</button>
                         <input type="file" id="inpMediaFiles" accept="${limits.supportsClips ? "image/*,video/*" : "image/*"}" multiple style="display:none;">
                     </div>
@@ -272,6 +289,35 @@ const ViewMedia = (() => {
         `;
 
         const fileIn = container.querySelector("#inpMediaFiles");
+        container.querySelector("#btnMediaPull")?.addEventListener("click", () => {
+            AtemBridge.pullSelectiveConfig({ stills: true, clips: true });
+        });
+        const pushAsset = (all) => {
+            const selected = state.media.find(m => m.id === selectedMediaId);
+            if (all) {
+                AtemBridge.pushConfig({ stills: true, clips: limits.supportsClips });
+                return;
+            }
+            if (!selected) return;
+            if (selected.kind === "video") {
+                const clipItems = state.media.filter(m => m.kind === "video");
+                const clipSlot = Number.isFinite(selected._hardwareClipIndex)
+                    ? selected._hardwareClipIndex
+                    : clipItems.findIndex(m => m.id === selected.id);
+                AtemBridge.pushConfig({ clips: [Math.max(0, clipSlot)] });
+            } else {
+                AtemBridge.pushConfig({ stills: [selected.id] });
+            }
+        };
+        container.querySelector("#btnMediaPushSelected")?.addEventListener("click", () => pushAsset(false));
+        container.querySelector("#btnMediaPushAll")?.addEventListener("click", () => {
+            if (!confirm("Replace the ATEM Media Pool from this page? Local stills will be uploaded and ATEM still slots not present locally will be cleared. Existing clip slots are replaced by local clips; hardware clip clearing is unsupported.")) return;
+            pushAsset(true);
+            const localStillSlots = new Set(state.media.filter(m => m.kind !== "video").map(m => m.id));
+            AtemBridge.getStatus().hardwareStills
+                .filter(still => still.isUsed && !localStillSlots.has(still.index))
+                .forEach(still => AtemBridge.clearStillFromAtem(still.index));
+        });
         container.querySelector("#btnMediaUpload")?.addEventListener("click", () => fileIn.click());
         fileIn?.addEventListener("change", (e) => ingestFiles(e.target.files));
 
@@ -314,6 +360,12 @@ const ViewMedia = (() => {
                 const id = Number(btn.dataset.mdel);
                 const idx = state.media.findIndex(m => m.id === id);
                 if (idx >= 0) {
+                    const item = state.media[idx];
+                    const liveHardware = connected && isLiveHardwareSyncEnabled();
+                    const clearHardware = item.kind !== "video"
+                        && connected
+                        && (liveHardware || confirm(`Delete "${item.name}" locally and clear ATEM Still Slot ${item.id + 1} too?`));
+                    if (clearHardware) AtemBridge.clearStillFromAtem(item.id);
                     if (state.media[idx]._video) { try { state.media[idx]._video.pause(); } catch {} }
                     if (state.media[idx].url?.startsWith("blob:")) URL.revokeObjectURL(state.media[idx].url);
                     state.media.splice(idx, 1);
@@ -322,6 +374,9 @@ const ViewMedia = (() => {
                     StateStorage.scheduleSave();
                     buildSources();
                     render(container);
+                    if (item.kind === "video") {
+                        AppUI.toast("Deleted local clip. The ATEM API cannot clear hardware clip slots.", "warn");
+                    }
                 }
             });
         });

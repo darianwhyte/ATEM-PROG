@@ -184,7 +184,7 @@ const ViewStart = (() => {
                             <div class="field">
                                 <label for="selWizardProfile">ATEM Switcher Model</label>
                                 <select id="selWizardProfile">
-                                    ${Object.keys(profiles).map(pName => `<option value="${esc(pName)}" ${pName === draftProfile ? "selected" : ""}>${esc(pName)}</option>`).join("")}
+                                    ${renderProfileOptions(draftProfile, esc)}
                                 </select>
                             </div>
 

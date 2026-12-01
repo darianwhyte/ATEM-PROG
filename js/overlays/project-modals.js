@@ -26,7 +26,7 @@ export function openProjectModal(ctx) {
                     <div class="field">
                         <label for="prjProfile">ATEM Hardware Profile</label>
                         <select id="prjProfile">
-                            ${Object.keys(profiles).map(k => `<option value="${esc(k)}" ${k === state.deviceProfile ? "selected" : ""}>${esc(k)}</option>`).join("")}
+                            ${renderProfileOptions(state.deviceProfile, esc)}
                         </select>
                     </div>
                     <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">

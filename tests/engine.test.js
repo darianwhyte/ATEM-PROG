@@ -52,6 +52,9 @@ const AtemTestSuite = (() => {
                         assertEqual(getUpstreamKeyersPerME(profiles["ATEM Mini Extreme"]), 4, "Mini Extreme");
                         assertEqual(getUpstreamKeyersPerME(profiles["ATEM 2 M/E Constellation HD"]), 4, "2 M/E");
                         assertEqual(getUpstreamKeyersPerME(profiles["ATEM 4 M/E Constellation 4K"]), 4, "4 M/E");
+                        assertEqual(profiles["ATEM 1 M/E Production Studio 4K"].inputs, 10, "Production Studio 4K inputs");
+                        assertEqual(getUpstreamKeyersPerME(profiles["ATEM 1 M/E Production Studio 4K"]), 4, "Production Studio 4K USKs");
+                        assertEqual(profiles["ATEM 1 M/E Production Studio 4K"].assignableOutputs, 3, "Production Studio 4K Aux outputs");
                     }
                 },
                 {
@@ -60,6 +63,10 @@ const AtemTestSuite = (() => {
                         assertEqual(getMultiviewerCount(profiles["ATEM Mini Pro"]), 1, "Mini Pro");
                         assertEqual(getMultiviewerCount(profiles["ATEM 2 M/E Constellation HD"]), 2, "2 M/E");
                         assertEqual(getMultiviewerCount(profiles["ATEM 4 M/E Constellation 4K"]), 4, "4 M/E");
+                        assertEqual(getMultiviewerCount(profiles["ATEM 1 M/E Production Studio 4K"]), 1, "Production Studio 4K");
+                        assertEqual(getUpstreamKeyersPerME(profiles["ATEM Mini Extreme ISO G2"]), 4, "Mini Extreme ISO G2");
+                        assertEqual(getMultiviewerCount(profiles["ATEM 4 M/E Broadcast Studio 4K"]), 2, "4 M/E Broadcast Studio 4K");
+                        assertEqual(profiles["ATEM 4 M/E Broadcast Studio 4K"].mediaPoolStills, 64, "4 M/E Broadcast still capacity");
                     }
                 },
                 {
@@ -82,6 +89,16 @@ const AtemTestSuite = (() => {
                         const linkedDve = state.resources.dves.find(d => d.assignedTo === u1.id);
                         assert(linkedDve, "u1 DVE owner preserved");
                         assertEqual(u1.dveId, linkedDve.id, "u1.dveId re-synced after compaction");
+                    }
+                },
+                {
+                    name: "Profile families group every hardware model exactly once",
+                    fn() {
+                        const grouped = getProfileGroups().flatMap(group => group.models);
+                        assertEqual(grouped.length, Object.keys(profiles).length, "Grouped profile count");
+                        assertEqual(new Set(grouped).size, grouped.length, "No duplicate profile groups");
+                        const familyLabels = getProfileGroups().map(group => group.label);
+                        assert(familyLabels.includes("Mini") && familyLabels.includes("Production & Broadcast Studio"), "Major profile families rendered");
                     }
                 }
             ]

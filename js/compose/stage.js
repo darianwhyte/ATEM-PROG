@@ -3,6 +3,19 @@
 // Renders stage status pills, interactive DVE/Box/Mask overlays, and pointer drag/resize.
 // =========================================================================
 
+function isSimulatedSource(sourceId) {
+    const source = typeof getSourceById === "function" ? getSourceById(sourceId || "") : null;
+    if (!source) return true;
+    if (source.type === SourceTypes.EXTERNAL) {
+        return !state.inputs?.[source.resourceId]?.thumbnailImage;
+    }
+    if (source.type === SourceTypes.MEDIA_PLAYER || source.type === SourceTypes.MEDIA_PLAYER_KEY) {
+        const item = state.media?.find(m => m.id === state.mediaPlayers?.[source.resourceId - 1]?.mediaId);
+        return !item;
+    }
+    return false;
+}
+
 export function syncLiveStageOverlays(ctx) {
     const liveWs = ctx.getActiveComposeWs();
     const ws = ctx.getEditWs(liveWs);
@@ -170,6 +183,7 @@ export function renderStageStatusHtml(ws, ctx) {
                     <span class="badge ${dsk?.enabled ? "red" : (liveVis ? "green" : "amber")}">DSK ${selectedTarget.index + 1} · ${statusLbl}</span>
                     <strong>Fill: ${esc(getSourceDisplayName(dsk?.source || ""))}</strong>
                     ${dsk?.keySource ? `<span class="muted">Key: ${esc(getSourceShortName(dsk.keySource))}</span>` : ""}
+                    ${isSimulatedSource(dsk?.source) ? `<span class="badge amber">SIMULATED PLACEHOLDER</span>` : ""}
                 </div>
                 <span class="muted">${localPrev ? "Previewing locally — live Program is untouched" : `${esc(ws.name)} ${busTag}`}</span>
             </div>
@@ -194,6 +208,7 @@ export function renderStageStatusHtml(ws, ctx) {
                 <span class="badge cyan">${esc((u?.keyType || "luma").toUpperCase())}${u?.flyingKey && u?.keyType !== "dve" ? " + FLY" : ""}</span>
                 <strong>${esc(getSourceDisplayName(u?.source || ""))}</strong>
                 <span class="mono muted">${posSummary}</span>
+                ${isSimulatedSource(u?.source) ? `<span class="badge amber">SIMULATED PLACEHOLDER</span>` : ""}
             </div>
             <span class="muted">${localPrev ? "Previewing off-air USK locally — live output is safe" : (hasDve ? "Drag box or corner handle" : "Switch to DVE / Flying Key to drag")}</span>
         </div>

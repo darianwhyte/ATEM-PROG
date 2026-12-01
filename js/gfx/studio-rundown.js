@@ -20,6 +20,9 @@ export function renderRundownHtml(stateGfx, ctx) {
                     <button class="btn btn-xs" id="btnGfxBulkAdd" title="Paste speakers, timers or Q&A rows into active cue">📋 List</button>
                 </div>
             </div>
+            <div class="field-row" style="justify-content:space-between;">
+                <span class="muted" style="font-size:10.5px;">Rundown filter</span>
+            </div>
             <div class="seg" style="width:100%; overflow-x:auto;">
                 <button class="seg-item ${outFilter === "all" ? "active" : ""}" data-gfx-outfilter="all" style="flex:1; font-size:10.5px;">All</button>
                 ${outputs.map(o => `
@@ -45,7 +48,7 @@ export function renderRundownHtml(stateGfx, ctx) {
                             <span class="gfx-cue-name">${esc(cue.name)}</span>
                             <div class="field-row" style="gap:4px; flex-shrink:0;">
                                 ${isOnAir ? `<span class="badge red">AIR</span>` : (isPreview ? `<span class="badge green">PVW</span>` : "")}
-                                <span class="badge">${esc(outObj?.name || "Program")}</span>
+                                <span class="badge" title="Cue destination output and channel">${esc(outObj?.name || "Program")} / ${esc(cue.channelId || "main")}</span>
                             </div>
                         </div>
                         <div class="gfx-cue-sub">${esc(summary)}${itemCount > 0 ? ` · ${cue.activeItemIndex + 1}/${itemCount}` : ""}</div>

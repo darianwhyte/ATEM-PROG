@@ -446,16 +446,16 @@ async function importXmlProfile(xmlString, options = {
                 mv.swapPvwPgm = parseBool(mvNode.getAttribute("programPreviewSwapped"));
 
                 const winNodes = mvNode.querySelectorAll(":scope > Windows > Window, :scope > Window");
-                let anySafe = false;
-                let anyVu = false;
+                mv.windowSafeAreas = Array(16).fill(false);
+                mv.windowVuMeters = Array(16).fill(false);
                 winNodes.forEach((wNode, wFallback) => {
                     const wIdx = safeParseIntAttr(wNode, "index", wFallback, 0, 15);
                     mv.windows[wIdx] = parseAtemSource(wNode.getAttribute("input"), { preserveMePreview: true });
-                    if (parseBool(wNode.getAttribute("safeAreaEnabled"))) anySafe = true;
-                    if (parseBool(wNode.getAttribute("vuMeterEnabled"))) anyVu = true;
+                    mv.windowSafeAreas[wIdx] = parseBool(wNode.getAttribute("safeAreaEnabled"));
+                    mv.windowVuMeters[wIdx] = parseBool(wNode.getAttribute("vuMeterEnabled"));
                 });
-                mv.safeArea = anySafe;
-                mv.vuMeters = anyVu;
+                mv.safeArea = mv.windowSafeAreas.some(Boolean);
+                mv.vuMeters = mv.windowVuMeters.some(Boolean);
             });
         }
 

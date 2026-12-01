@@ -1498,16 +1498,17 @@
     box-shadow: inset 0 0 0 1px rgba(239, 68, 68, 0.28);
 }
 .usk-card-btns {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 4px;
-    flex-wrap: wrap;
     min-width: 0;
 }
 .usk-card-btns .btn {
     min-width: 0;
-    flex: 1 1 38px;
+    width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .usk-card-btns.is-col {
     flex-direction: column;

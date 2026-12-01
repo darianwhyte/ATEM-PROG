@@ -270,8 +270,8 @@ async function compileXml(projectName = "atem_prog_setup", options = undefined) 
             xml += `\n            <MultiView index="${mvIdx}" layout="${esc(mvLayout)}" vuMeterOpacity="100" programPreviewSwapped="${boolStr(!!mv.swapPvwPgm)}">\n                <Windows>`;
             for (let i = 0; i < boxCount; i++) {
                 const winSrc = mv.windows[i] || "";
-                const safeFlag = boolStr(!!mv.safeArea && i < 2);
-                const vuFlag = boolStr(!!mv.vuMeters);
+                const safeFlag = boolStr(Array.isArray(mv.windowSafeAreas) ? !!mv.windowSafeAreas[i] : (!!mv.safeArea && i < 2));
+                const vuFlag = boolStr(Array.isArray(mv.windowVuMeters) ? !!mv.windowVuMeters[i] : !!mv.vuMeters);
                 xml += `\n                    <Window index="${i}" input="${toNum(winSrc)}" vuMeterEnabled="${vuFlag}" safeAreaEnabled="${safeFlag}"/>`;
             }
             xml += `\n                </Windows>\n            </MultiView>`;
